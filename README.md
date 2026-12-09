@@ -7,7 +7,9 @@ Dinas Perhubungan setelah pengguna masuk dan aksesnya disetujui admin.
 
 Sebelum diterbitkan, isi `config.js`:
 
-- `BACKEND_URL`: URL Web App backend privat (Apps Script).
+- `BACKEND_URL`: URL Web App backend privat (Apps Script), saat ini
+  `https://script.google.com/macros/s/AKfycbx3VEDB_JrEqIthZ7rInL2vMVu0SY2mGXDYYynsYrfTT2y7muCZZQjEtbK_ntw_V335/exec`
+  (deployment v2.1.2 Versi 2, 10 Des 2026 06:02 WIB).
 - `GOOGLE_CLIENT_ID`: OAuth Client ID publik untuk Google Identity Services.
   Origin JavaScript resmi aplikasi web ini harus didaftarkan pada OAuth client
   tersebut di Google Cloud Console.
