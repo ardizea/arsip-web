@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Cari, lihat, dan unduh arsip Sekretariat Dinas Perhubungan.">
+  <meta name="theme-color" content="#0b5cad">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://docs.google.com; frame-src https://drive.google.com; base-uri 'self'; form-action 'none'">
+  <title>Aplikasi Arsip Sekretariat</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <div>
+        <p class="eyebrow">Dinas Perhubungan</p>
+        <h1>Aplikasi Arsip Sekretariat</h1>
+        <p class="subtitle">Cari, lihat, dan unduh dokumen arsip tanpa login.</p>
+      </div>
+      <button id="refreshButton" class="button secondary" type="button">Muat ulang data</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="summary" aria-label="Ringkasan arsip">
+      <article><strong id="totalCount">—</strong><span>Total arsip</span></article>
+      <article><strong id="incomingCount">—</strong><span>Surat Masuk</span></article>
+      <article><strong id="outgoingCount">—</strong><span>Surat Keluar</span></article>
+      <article><strong id="yearRange">—</strong><span>Tahun arsip</span></article>
+    </section>
+
+    <section class="panel" aria-labelledby="searchHeading">
+      <h2 id="searchHeading">Cari arsip</h2>
+      <form id="filterForm">
+        <div class="field search-field">
+          <label for="query">Kata kunci</label>
+          <input id="query" name="query" type="search" autocomplete="off" placeholder="Judul, pengirim, nomor, tujuan, atau isi dokumen">
+        </div>
+        <div class="filters">
+          <div class="field">
+            <label for="yearFilter">Tahun</label>
+            <select id="yearFilter"><option value="">Semua tahun</option></select>
+          </div>
+          <div class="field">
+            <label for="monthFilter">Bulan</label>
+            <select id="monthFilter"><option value="">Semua bulan</option></select>
+          </div>
+          <div class="field">
+            <label for="categoryFilter">Kategori</label>
+            <select id="categoryFilter"><option value="">Semua kategori</option></select>
+          </div>
+          <button id="resetButton" class="button ghost" type="button">Reset</button>
+        </div>
+      </form>
+      <p id="status" class="status" role="status" aria-live="polite">Memuat indeks arsip…</p>
+    </section>
+
+    <section aria-labelledby="resultsHeading">
+      <div class="results-heading">
+        <h2 id="resultsHeading">Hasil arsip</h2>
+        <p id="resultCount"></p>
+      </div>
+      <div id="results" class="results"></div>
+      <div class="load-more-row">
+        <button id="loadMoreButton" class="button primary" type="button" hidden>Tampilkan berikutnya</button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="detailDialog" aria-labelledby="detailTitle">
+    <div class="dialog-header">
+      <div>
+        <p id="detailMeta" class="eyebrow"></p>
+        <h2 id="detailTitle"></h2>
+      </div>
+      <button id="closeDialogButton" class="icon-button" type="button" aria-label="Tutup detail">×</button>
+    </div>
+    <dl id="detailFields" class="detail-fields"></dl>
+    <div class="dialog-actions">
+      <a id="openDocumentLink" class="button primary" href="#" target="_blank" rel="noopener noreferrer">Buka dokumen</a>
+      <a id="downloadDocumentLink" class="button secondary" href="#" target="_blank" rel="noopener noreferrer">Download</a>
+    </div>
+    <iframe id="previewFrame" title="Pratinjau dokumen" loading="lazy" referrerpolicy="no-referrer"></iframe>
+  </dialog>
+
+  <footer class="wrap footer">
+    <p>Data dibaca langsung dari indeks Google Sheets. Dokumen asli tersimpan di Google Drive.</p>
+  </footer>
+</body>
+</html>
