@@ -18,6 +18,11 @@ const PREVIEW_IMAGE_TYPES = new Set([
 const OPENABLE_TYPES = new Set([...PREVIEW_FRAME_TYPES, 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp']);
 
 const elements = {
+  homeSection: document.querySelector('#homeSection'),
+  activitiesSection: document.querySelector('#activitiesSection'),
+  navHome: document.querySelector('#navHome'),
+  navArchive: document.querySelector('#navArchive'),
+  navActivities: document.querySelector('#navActivities'),
   authSection: document.querySelector('#authSection'),
   authHeading: document.querySelector('#authHeading'),
   authStatus: document.querySelector('#authStatus'),
@@ -68,6 +73,44 @@ const openObjectUrls = new Map();
 let googleInitialized = false;
 let authBusy = false;
 let logoutBusy = false;
+let currentRoute = 'home';
+let lastAuthView = null;
+
+function getRoute() {
+  const hash = window.location.hash.replace(/^#\/?/, '');
+  return ['arsip', 'kegiatan'].includes(hash) ? hash : 'home';
+}
+
+function showRoute(route) {
+  currentRoute = route;
+  const isHome = route === 'home';
+  const isArchive = route === 'arsip';
+  const isActivities = route === 'kegiatan';
+  elements.homeSection.hidden = !isHome;
+  elements.activitiesSection.hidden = !isActivities;
+  elements.navHome.setAttribute('aria-current', isHome ? 'page' : 'false');
+  elements.navArchive.setAttribute('aria-current', isArchive ? 'page' : 'false');
+  elements.navActivities.setAttribute('aria-current', isActivities ? 'page' : 'false');
+  if (isHome || isActivities) {
+    elements.authSection.hidden = true;
+    elements.archiveSection.hidden = true;
+    elements.userBar.hidden = true;
+    return;
+  }
+  if (currentUser) {
+    showArchive();
+  } else if (lastAuthView) {
+    showAuth(lastAuthView);
+  } else {
+    showLogin();
+  }
+}
+
+function navigateTo(route) {
+  const hash = route === 'home' ? '#/' : `#/${route}`;
+  if (window.location.hash === hash) showRoute(route);
+  else window.location.hash = hash;
+}
 
 function clean(value) {
   if (value === null || value === undefined) return '';
@@ -213,9 +256,12 @@ function setAuthBusy(busy) {
 }
 
 function showAuth({ status, detail = '', checkLabel = '', error = false }) {
+  lastAuthView = { status, detail, checkLabel, error };
   elements.archiveSection.hidden = true;
   elements.userBar.hidden = true;
-  elements.authSection.hidden = false;
+  // Tampilan masuk hanya dibuka pada rute Arsip; pada Beranda/Kegiatan
+  // status tetap disimpan agar tidak hilang saat pindah halaman.
+  elements.authSection.hidden = currentRoute !== 'arsip';
   elements.authStatus.textContent = status;
   elements.authStatus.classList.toggle('error', error);
   elements.authDetail.textContent = detail;
@@ -226,8 +272,8 @@ function showAuth({ status, detail = '', checkLabel = '', error = false }) {
 
 function showArchive() {
   elements.authSection.hidden = true;
-  elements.archiveSection.hidden = false;
-  elements.userBar.hidden = false;
+  elements.archiveSection.hidden = currentRoute !== 'arsip';
+  elements.userBar.hidden = currentRoute !== 'arsip';
   elements.userName.textContent = currentUser?.name || '';
   elements.userName.hidden = !currentUser?.name;
   elements.userEmail.textContent = currentUser?.email || '';
@@ -997,6 +1043,7 @@ async function logout() {
     } catch {
       // GIS mungkin belum termuat; sesi lokal sudah dibersihkan.
     }
+    navigateTo('arsip');
     showAuth({
       status: 'Anda sudah keluar.',
       detail: 'Masuk kembali dengan akun Google yang disetujui untuk melihat arsip.'
@@ -1056,8 +1103,10 @@ elements.dialog.addEventListener('close', () => {
   clearCurrentFile();
 });
 document.querySelector('#filterForm').addEventListener('submit', (event) => event.preventDefault());
+window.addEventListener('hashchange', () => showRoute(getRoute()));
 
 function initialize() {
+  showRoute(getRoute());
   if (!configIsReady()) {
     clearArchiveData();
     showAuth({

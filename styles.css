@@ -37,6 +37,16 @@ h2 { font-size: 1.25rem; }
 .google-button { min-height: 44px; margin: 18px 0 12px; }
 .auth-note { margin: 18px 0 0; color: var(--muted); font-size: .92rem; }
 main { padding: 24px 0 40px; }
+.main-nav { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 16px; }
+.nav-link { border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--blue-dark); padding: 8px 16px; font-weight: 700; text-decoration: none; }
+.nav-link:hover { background: var(--soft-blue); }
+.nav-link[aria-current="page"] { background: var(--blue); border-color: var(--blue); color: #fff; }
+.home-intro { color: var(--muted); }
+.menu-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 18px; }
+.menu-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+.menu-card h3 { margin: 2px 0 6px; font-size: 1.2rem; }
+.menu-number { margin-bottom: 2px; color: var(--blue); font-size: 1.5rem; font-weight: 800; }
+.menu-card .button { margin-top: 10px; }
 .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px; }
 .summary article, .panel, .result-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
 .summary article { padding: 16px; }
@@ -84,6 +94,7 @@ iframe { width: 100%; height: min(68vh, 720px); margin-top: 14px; border: 1px so
 .footer { padding: 0 0 28px; color: var(--muted); font-size: .92rem; }
 
 @media (max-width: 760px) {
+  .menu-grid { grid-template-columns: 1fr; }
   .header-inner { align-items: stretch; flex-direction: column; }
   .user-bar, .user-identity { justify-items: start; text-align: left; }
   .user-actions { justify-content: flex-start; }

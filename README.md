@@ -1,7 +1,16 @@
-# Aplikasi Arsip Sekretariat — Versi Web
+# Portal Layanan Dishub — Versi Web
 
-Versi web statis untuk mencari, melihat, dan mengunduh arsip Sekretariat
-Dinas Perhubungan setelah pengguna masuk dan aksesnya disetujui admin.
+Halaman awal (Beranda) berisi menu layanan. Arsip Sekretariat adalah menu
+pertama: versi web statis untuk mencari, melihat, dan mengunduh arsip
+Sekretariat Dinas Perhubungan setelah pengguna masuk dan aksesnya disetujui
+admin. Menu Kegiatan adalah halaman placeholder yang masih disiapkan; menu
+lain ditambah bertahap satu per satu.
+
+Rute halaman (hash routing, tanpa memindahkan file):
+
+- `#/` — Beranda/menu layanan
+- `#/arsip` — Arsip Sekretariat (login Google + persetujuan admin)
+- `#/kegiatan` — Kegiatan (masih disiapkan)
 
 ## Konfigurasi publik
 
