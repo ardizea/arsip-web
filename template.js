@@ -13,16 +13,26 @@
  *    tanda contoh dengan mengosongkan `contoh`, sesuaikan nama/keterangan/
  *    format. Entri baru tinggal ditambah ke kategori yang sesuai.
  * 3. Unduhan berjalan lewat window.PortalDownloadDriveFile (app.js) yang
- *    meminta isi file ke backend dengan sesi login. PERHATIAN: backend
- *    ter-deploy saat ini hanya mengizinkan fileContent untuk file di folder
- *    arsip terdaftar/indeks, jadi sebelum fileId pertama diisi, backend
- *    perlu endpoint/otorisasi template tersendiri. Lihat README.md.
+ *    meminta isi file ke backend (action templateContent) dengan sesi login;
+ *    backend hanya melayani file di folder Drive khusus template.
  */
 
 const TEMPLATE_KATEGORI = [
   {
     nama: 'Surat',
     template: [
+      {
+        nama: 'Surat Keluar Biasa',
+        keterangan: 'Format surat keluar umum berkop dinas, lengkap paraf hierarki.',
+        format: 'DOCX',
+        fileId: '1s-tvHFZoQc7PWdmuLgxS-om6E98gWsyE'
+      },
+      {
+        nama: 'Nota Dinas',
+        keterangan: 'Format nota dinas internal/antarinstansi.',
+        format: 'DOCX',
+        fileId: '1JVJ7cyqcsyVbse3R6NWgy61F4K9ykYJ_'
+      },
       {
         nama: 'Kop Surat Dinas',
         keterangan: 'Kop surat resmi Dinas Perhubungan untuk surat keluar.',
@@ -31,11 +41,10 @@ const TEMPLATE_KATEGORI = [
         contoh: true
       },
       {
-        nama: 'Surat Undangan Rapat',
-        keterangan: 'Format undangan rapat internal/eksternal.',
+        nama: 'Surat Undangan',
+        keterangan: 'Format undangan rapat/kegiatan, lengkap lampiran daftar undangan.',
         format: 'DOCX',
-        fileId: '',
-        contoh: true
+        fileId: '1oSRhE2J1zlhvZhe8TjWdmA4RVo7AY3cu'
       },
       {
         nama: 'Surat Tugas',
@@ -50,11 +59,16 @@ const TEMPLATE_KATEGORI = [
     nama: 'Perjalanan Dinas',
     template: [
       {
-        nama: 'SPT (Surat Perintah Tugas)',
-        keterangan: 'Format SPT perjalanan dinas.',
+        nama: 'Surat Perintah Tugas (SPT)',
+        keterangan: 'Format surat tugas pegawai, lengkap tabel nama/NIP/jabatan.',
         format: 'DOCX',
-        fileId: '',
-        contoh: true
+        fileId: '1wOil20DjS2KeU-xpEWqW-iUq7sMObI3O'
+      },
+      {
+        nama: 'Laporan Perjalanan Dinas',
+        keterangan: 'Format laporan hasil perjalanan dinas, lengkap halaman dokumentasi.',
+        format: 'DOCX',
+        fileId: '1Z7DxDfhTpeyfi9tgprv74Yw9TFWdfV3B'
       },
       {
         nama: 'SPPD (Surat Perintah Perjalanan Dinas)',

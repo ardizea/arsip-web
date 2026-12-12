@@ -24,9 +24,11 @@ Rute halaman (hash routing, tanpa memindahkan file):
 ## Menu Template: menambah format asli
 
 Daftar template adalah manifest `TEMPLATE_KATEGORI` di `template.js`
-(kategori → entri `{ nama, keterangan, format, fileId, contoh }`). Saat ini
-semua entri masih contoh (`fileId` kosong, `contoh: true`, tombol Unduh
-nonaktif) karena format asli belum dikirim admin.
+(kategori → entri `{ nama, keterangan, format, fileId, contoh }`). Lima
+format asli sudah terisi dan dapat diunduh setelah login: Surat Keluar
+Biasa, Nota Dinas, Surat Undangan, Surat Perintah Tugas (SPT), dan Laporan
+Perjalanan Dinas. Entri lain masih contoh (`fileId` kosong, `contoh: true`,
+tombol Unduh nonaktif) menunggu format asli dari admin.
 
 Untuk mengisi format asli nanti:
 
@@ -37,14 +39,9 @@ Untuk mengisi format asli nanti:
    `contoh: true`, sesuaikan nama/keterangan/format. Entri/kategori baru
    tinggal ditambah ke manifest.
 3. Tombol Unduh memanggil `window.PortalDownloadDriveFile` (di `app.js`)
-   yang meminta isi file ke backend dengan sesi login, sama seperti unduhan
-   Arsip. **Prasyarat backend:** backend ter-deploy saat ini hanya
-   mengizinkan action `fileContent` untuk file yang berada di folder arsip
-   terdaftar (Pengaturan) atau terindeks di kolom K; file template di
-   folder lain akan ditolak (`not_found`). Karena itu, sebelum `fileId`
-   pertama diisi, backend Apps Script perlu endpoint/otorisasi template
-   tersendiri (mis. action `templateContent` dengan folder template yang
-   dikonfigurasi terpisah). Jangan menambahkan folder template ke
+   yang meminta isi file ke backend lewat action `templateContent` dengan
+   sesi login; backend memeriksa status Disetujui dan hanya melayani file
+   di folder Drive khusus template. Jangan menambahkan folder template ke
    Pengaturan folder arsip: folder itu ikut dipindai ScanWorker dan file
    template akan terindeks sebagai arsip.
 

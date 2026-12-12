@@ -1049,11 +1049,9 @@ async function downloadArchive(item, button) {
 }
 
 // Titik sambung unduhan Template (dipakai template.js). File template asli
-// nanti disimpan di Drive dan diunduh lewat backend yang memeriksa sesi yang
-// sama seperti unduhan Arsip — tidak pernah ditaruh di repo publik ini.
-// Catatan: backend ter-deploy saat ini hanya mengizinkan fileContent untuk
-// file di folder arsip terdaftar/indeks, jadi sebelum fileId template diisi
-// backend perlu endpoint/otorisasi template tersendiri (lihat README).
+// disimpan di folder Drive khusus template dan diunduh lewat action backend
+// templateContent yang memeriksa sesi + status Disetujui dan hanya melayani
+// file di folder template — tidak pernah ditaruh di repo publik ini.
 async function downloadDriveFile(fileId, fallbackName) {
   if (!currentSession?.sessionToken) {
     handleAccessLost();
@@ -1061,7 +1059,7 @@ async function downloadDriveFile(fileId, fallbackName) {
   }
   let data;
   try {
-    data = await callBackend('fileContent', {
+    data = await callBackend('templateContent', {
       sessionToken: currentSession.sessionToken,
       fileId
     });
