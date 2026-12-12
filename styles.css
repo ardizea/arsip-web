@@ -108,3 +108,33 @@ iframe { width: 100%; height: min(68vh, 720px); margin-top: 14px; border: 1px so
   .summary, .filters { grid-template-columns: 1fr; }
   .panel { padding: 16px; }
 }
+
+/* Alat PDF */
+.pdf-tool-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 16px 0 20px; }
+.pdf-tool-card { display: grid; gap: 4px; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; font: inherit; color: var(--ink); cursor: pointer; }
+.pdf-tool-card:hover { background: var(--soft-blue); }
+.pdf-tool-card[aria-pressed="true"] { border-color: var(--blue); background: var(--soft-blue); box-shadow: inset 0 0 0 1px var(--blue); }
+.pdf-tool-card strong { color: var(--blue-dark); }
+.pdf-tool-card span { color: var(--muted); font-size: .92rem; }
+.pdf-workspace h3 { margin: 0 0 4px; font-size: 1.15rem; }
+.pdf-workspace .field { margin: 14px 0; }
+.pdf-workspace .button.primary { margin-top: 8px; }
+.pdf-file-list { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 8px; }
+.pdf-file-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; background: #fff; }
+.pdf-file-name { min-width: 0; overflow-wrap: anywhere; }
+.pdf-file-actions { display: inline-flex; gap: 6px; flex: 0 0 auto; }
+.button.small { min-height: 36px; padding: 5px 11px; }
+.pdf-thumb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; margin: 14px 0; }
+.pdf-thumb { margin: 0; border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: #fff; display: grid; gap: 8px; justify-items: center; }
+.pdf-thumb img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 6px; }
+.pdf-thumb figcaption { font-weight: 650; font-size: .9rem; }
+input[type="range"] { padding: 0; }
+@media (max-width: 760px) {
+  .pdf-tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 430px) {
+  .pdf-tool-grid { grid-template-columns: 1fr; }
+  .pdf-thumb-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
+  .pdf-file-row { align-items: start; }
+}
+.pdf-thumb .pdf-file-actions { flex-wrap: wrap; justify-content: center; }

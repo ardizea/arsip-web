@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Portal layanan Dinas Perhubungan: pilih Arsip Sekretariat atau Kegiatan. Arsip hanya dapat dilihat setelah masuk dengan akun yang disetujui.">
+  <meta name="description" content="Portal layanan Dinas Perhubungan: Arsip Sekretariat (perlu masuk dengan akun yang disetujui) dan Alat PDF gratis tanpa login, diproses langsung di browser.">
   <meta name="theme-color" content="#0b5cad">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com; style-src 'self' https://accounts.google.com; img-src 'self' data: blob:; connect-src https://accounts.google.com https://script.google.com https://script.googleusercontent.com; frame-src https://accounts.google.com blob:; object-src 'none'; base-uri 'self'; form-action 'none'">
   <title>Portal Layanan Dishub</title>
@@ -11,6 +11,7 @@
   <script src="config.js" defer></script>
   <script src="https://accounts.google.com/gsi/client" defer></script>
   <script src="app.js" defer></script>
+  <script src="alat-pdf.js" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -18,7 +19,7 @@
       <div>
         <p class="eyebrow">Dinas Perhubungan</p>
         <h1>Portal Layanan Dishub</h1>
-        <p class="subtitle">Pilih layanan: Arsip Sekretariat atau Kegiatan.</p>
+        <p class="subtitle">Pilih layanan: Arsip Sekretariat atau Alat PDF.</p>
       </div>
       <div id="userBar" class="user-bar" hidden>
         <p class="user-identity">
@@ -36,7 +37,7 @@
   <nav class="wrap main-nav" aria-label="Menu layanan">
     <a id="navHome" class="nav-link" href="#/">Beranda</a>
     <a id="navArchive" class="nav-link" href="#/arsip">Arsip</a>
-    <a id="navActivities" class="nav-link" href="#/kegiatan">Kegiatan</a>
+    <a id="navPdfTools" class="nav-link" href="#/alat-pdf">Alat PDF</a>
   </nav>
 
   <main class="wrap">
@@ -53,18 +54,19 @@
         </article>
         <article class="menu-card">
           <p class="menu-number">2</p>
-          <h3>Kegiatan</h3>
-          <p>Daftar kegiatan Dinas Perhubungan.</p>
-          <p class="meta">Halaman ini masih disiapkan.</p>
-          <a class="button secondary" href="#/kegiatan">Buka Kegiatan</a>
+          <h3>Alat PDF</h3>
+          <p>Gabung, pisah, kompres, dan olah PDF langsung di browser. File tidak diunggah ke server.</p>
+          <p class="meta">Gratis, tanpa login.</p>
+          <a class="button primary" href="#/alat-pdf">Buka Alat PDF</a>
         </article>
       </div>
     </section>
 
-    <section id="activitiesSection" class="panel" aria-labelledby="activitiesHeading" hidden>
-      <h2 id="activitiesHeading">Kegiatan</h2>
-      <p>Halaman Kegiatan masih disiapkan. Daftar kegiatan akan ditampilkan di sini.</p>
-      <a class="button secondary" href="#/">Kembali ke Beranda</a>
+    <section id="pdfSection" aria-labelledby="pdfHeading" hidden>
+      <h2 id="pdfHeading">Alat PDF</h2>
+      <p class="home-intro">Semua alat berjalan langsung di browser perangkat Anda. File tidak diunggah ke server mana pun dan tidak perlu login. File yang sangat besar (di atas 25 MB) bisa terasa berat atau lambat di HP.</p>
+      <div id="pdfToolGrid" class="pdf-tool-grid" role="list"></div>
+      <section id="pdfWorkspace" class="panel pdf-workspace" aria-live="polite" hidden></section>
     </section>
 
     <section id="authSection" class="panel auth-panel" aria-labelledby="authHeading" aria-busy="false">
@@ -144,7 +146,7 @@
   </dialog>
 
   <footer class="wrap footer">
-    <p>Data arsip dan dokumen hanya dimuat melalui backend privat setelah akses disetujui. Menu lain akan ditambah bertahap.</p>
+    <p>Data arsip hanya dimuat melalui backend privat setelah akses disetujui. Alat PDF memproses file langsung di browser Anda.</p>
   </footer>
 </body>
 </html>

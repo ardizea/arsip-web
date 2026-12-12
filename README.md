@@ -3,14 +3,19 @@
 Halaman awal (Beranda) berisi menu layanan. Arsip Sekretariat adalah menu
 pertama: versi web statis untuk mencari, melihat, dan mengunduh arsip
 Sekretariat Dinas Perhubungan setelah pengguna masuk dan aksesnya disetujui
-admin. Menu Kegiatan adalah halaman placeholder yang masih disiapkan; menu
-lain ditambah bertahap satu per satu.
+admin. Menu kedua adalah Alat PDF tanpa login: gabung, pisah/ambil halaman,
+hapus & urutkan halaman, putar, gambar jadi PDF, PDF jadi gambar, nomor
+halaman, watermark, dan kompres sederhana. Semua proses PDF berjalan lokal
+di browser pengguna (file tidak diunggah ke server) memakai pdf-lib dan
+PDF.js yang ditanam di folder `vendor/`; tidak ada library yang dimuat dari
+CDN/server luar. Menu lain ditambah bertahap satu per satu.
 
 Rute halaman (hash routing, tanpa memindahkan file):
 
 - `#/` — Beranda/menu layanan
 - `#/arsip` — Arsip Sekretariat (login Google + persetujuan admin)
-- `#/kegiatan` — Kegiatan (masih disiapkan)
+- `#/alat-pdf` — Alat PDF (tanpa login, proses lokal di browser)
+- `#/kegiatan` — rute lama, diarahkan ke `#/alat-pdf`
 
 ## Konfigurasi publik
 

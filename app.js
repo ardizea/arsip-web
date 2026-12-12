@@ -19,10 +19,10 @@ const OPENABLE_TYPES = new Set([...PREVIEW_FRAME_TYPES, 'image/png', 'image/jpeg
 
 const elements = {
   homeSection: document.querySelector('#homeSection'),
-  activitiesSection: document.querySelector('#activitiesSection'),
+  pdfSection: document.querySelector('#pdfSection'),
   navHome: document.querySelector('#navHome'),
   navArchive: document.querySelector('#navArchive'),
-  navActivities: document.querySelector('#navActivities'),
+  navPdfTools: document.querySelector('#navPdfTools'),
   authSection: document.querySelector('#authSection'),
   authHeading: document.querySelector('#authHeading'),
   authStatus: document.querySelector('#authStatus'),
@@ -78,20 +78,21 @@ let lastAuthView = null;
 
 function getRoute() {
   const hash = window.location.hash.replace(/^#\/?/, '');
-  return ['arsip', 'kegiatan'].includes(hash) ? hash : 'home';
+  if (hash === 'kegiatan') return 'alat-pdf';
+  return ['arsip', 'alat-pdf'].includes(hash) ? hash : 'home';
 }
 
 function showRoute(route) {
   currentRoute = route;
   const isHome = route === 'home';
   const isArchive = route === 'arsip';
-  const isActivities = route === 'kegiatan';
+  const isPdfTools = route === 'alat-pdf';
   elements.homeSection.hidden = !isHome;
-  elements.activitiesSection.hidden = !isActivities;
+  elements.pdfSection.hidden = !isPdfTools;
   elements.navHome.setAttribute('aria-current', isHome ? 'page' : 'false');
   elements.navArchive.setAttribute('aria-current', isArchive ? 'page' : 'false');
-  elements.navActivities.setAttribute('aria-current', isActivities ? 'page' : 'false');
-  if (isHome || isActivities) {
+  elements.navPdfTools.setAttribute('aria-current', isPdfTools ? 'page' : 'false');
+  if (isHome || isPdfTools) {
     elements.authSection.hidden = true;
     elements.archiveSection.hidden = true;
     elements.userBar.hidden = true;
@@ -259,7 +260,7 @@ function showAuth({ status, detail = '', checkLabel = '', error = false }) {
   lastAuthView = { status, detail, checkLabel, error };
   elements.archiveSection.hidden = true;
   elements.userBar.hidden = true;
-  // Tampilan masuk hanya dibuka pada rute Arsip; pada Beranda/Kegiatan
+  // Tampilan masuk hanya dibuka pada rute Arsip; pada Beranda/Alat PDF
   // status tetap disimpan agar tidak hilang saat pindah halaman.
   elements.authSection.hidden = currentRoute !== 'arsip';
   elements.authStatus.textContent = status;
