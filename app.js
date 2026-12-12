@@ -21,6 +21,7 @@ const elements = {
   homeSection: document.querySelector('#homeSection'),
   pdfSection: document.querySelector('#pdfSection'),
   templateSection: document.querySelector('#templateSection'),
+  dashboardSection: document.querySelector('#dashboardSection'),
   navHome: document.querySelector('#navHome'),
   navArchive: document.querySelector('#navArchive'),
   navPdfTools: document.querySelector('#navPdfTools'),
@@ -40,6 +41,15 @@ const elements = {
   year: document.querySelector('#yearFilter'),
   month: document.querySelector('#monthFilter'),
   category: document.querySelector('#categoryFilter'),
+  fullTextToggle: document.querySelector('#fullTextToggle'),
+  fullTextStatus: document.querySelector('#fullTextStatus'),
+  moreFiltersToggle: document.querySelector('#moreFiltersToggle'),
+  moreFiltersPanel: document.querySelector('#moreFiltersPanel'),
+  moreFiltersBadge: document.querySelector('#moreFiltersBadge'),
+  sender: document.querySelector('#senderFilter'),
+  destination: document.querySelector('#destinationFilter'),
+  senderList: document.querySelector('#senderList'),
+  destinationList: document.querySelector('#destinationList'),
   reset: document.querySelector('#resetButton'),
   refresh: document.querySelector('#refreshButton'),
   logout: document.querySelector('#logoutButton'),
@@ -51,6 +61,13 @@ const elements = {
   incoming: document.querySelector('#incomingCount'),
   outgoing: document.querySelector('#outgoingCount'),
   years: document.querySelector('#yearRange'),
+  dashTotal: document.querySelector('#dashTotal'),
+  dashIncoming: document.querySelector('#dashIncoming'),
+  dashOutgoing: document.querySelector('#dashOutgoing'),
+  dashYears: document.querySelector('#dashYears'),
+  dashCategoryChart: document.querySelector('#dashCategoryChart'),
+  dashMonthChart: document.querySelector('#dashMonthChart'),
+  dashLatest: document.querySelector('#dashLatest'),
   dialog: document.querySelector('#detailDialog'),
   detailMeta: document.querySelector('#detailMeta'),
   detailTitle: document.querySelector('#detailTitle'),
@@ -78,23 +95,36 @@ let authBusy = false;
 let logoutBusy = false;
 let currentRoute = 'home';
 let lastAuthView = null;
+let archiveFileIds = new Set();
+let fullTextIds = new Set();
+let fullTextQuery = '';
+let fullTextSeq = 0;
+let fullTextTimer;
+const thumbCache = new Map();
+const thumbQueue = [];
+let thumbActive = 0;
+let thumbObserver = null;
+const THUMB_CONCURRENCY = 3;
 
 function getRoute() {
   const hash = window.location.hash.replace(/^#\/?/, '');
   if (hash === 'kegiatan') return 'alat-pdf';
-  return ['arsip', 'alat-pdf', 'template'].includes(hash) ? hash : 'home';
+  return ['arsip', 'alat-pdf', 'template', 'dashboard'].includes(hash) ? hash : 'home';
 }
 
 // Rute yang memakai login yang sama: Arsip dan Template berbagi sesi,
 // status persetujuan, dan layar masuk yang sama persis.
 function routeNeedsLogin(route) {
-  return route === 'arsip' || route === 'template';
+  return route === 'arsip' || route === 'template' || route === 'dashboard';
 }
 
 function updateAuthHeading() {
   if (currentRoute === 'template') {
     elements.authHeading.textContent = 'Masuk untuk melihat template';
     elements.authIntro.textContent = 'Template hanya ditampilkan setelah akun Anda disetujui oleh admin.';
+  } else if (currentRoute === 'dashboard') {
+    elements.authHeading.textContent = 'Masuk untuk melihat dashboard';
+    elements.authIntro.textContent = 'Dashboard hanya ditampilkan setelah akun Anda disetujui oleh admin.';
   } else {
     elements.authHeading.textContent = 'Masuk untuk melihat arsip';
     elements.authIntro.textContent = 'Arsip hanya ditampilkan setelah akun Anda disetujui oleh admin.';
@@ -118,6 +148,7 @@ function showRoute(route) {
     elements.authSection.hidden = true;
     elements.archiveSection.hidden = true;
     elements.templateSection.hidden = true;
+    elements.dashboardSection.hidden = true;
     elements.userBar.hidden = true;
     return;
   }
@@ -283,6 +314,7 @@ function showAuth({ status, detail = '', checkLabel = '', error = false }) {
   lastAuthView = { status, detail, checkLabel, error };
   elements.archiveSection.hidden = true;
   elements.templateSection.hidden = true;
+  elements.dashboardSection.hidden = true;
   elements.userBar.hidden = true;
   // Tampilan masuk hanya dibuka pada rute berlogin (Arsip/Template); pada
   // Beranda/Alat PDF status tetap disimpan agar tidak hilang saat pindah halaman.
@@ -300,11 +332,13 @@ function showArchive() {
   elements.authSection.hidden = true;
   elements.archiveSection.hidden = currentRoute !== 'arsip';
   elements.templateSection.hidden = currentRoute !== 'template';
+  elements.dashboardSection.hidden = currentRoute !== 'dashboard';
   elements.userBar.hidden = !routeNeedsLogin(currentRoute);
-  elements.refresh.hidden = currentRoute !== 'arsip';
+  elements.refresh.hidden = currentRoute !== 'arsip' && currentRoute !== 'dashboard';
   elements.userName.textContent = currentUser?.name || '';
   elements.userName.hidden = !currentUser?.name;
   elements.userEmail.textContent = currentUser?.email || '';
+  if (currentRoute === 'dashboard') renderDashboard();
 }
 
 function revokePreviewUrl() {
@@ -333,7 +367,22 @@ function clearCurrentFile() {
 
 function clearArchiveData() {
   archives = [];
+  archiveFileIds = new Set();
   filteredArchives = [];
+  fullTextSeq += 1;
+  fullTextIds = new Set();
+  fullTextQuery = '';
+  elements.fullTextStatus.textContent = '';
+  elements.fullTextStatus.classList.remove('error');
+  thumbCache.clear();
+  thumbQueue.length = 0;
+  elements.dashTotal.textContent = '—';
+  elements.dashIncoming.textContent = '—';
+  elements.dashOutgoing.textContent = '—';
+  elements.dashYears.textContent = '—';
+  elements.dashCategoryChart.replaceChildren();
+  elements.dashMonthChart.replaceChildren();
+  elements.dashLatest.replaceChildren();
   visibleCount = PAGE_SIZE;
   currentItem = null;
   clearCurrentFile();
@@ -654,8 +703,10 @@ async function loadArchives() {
       throw new BackendError('Indeks dari backend tidak lengkap.', 'invalid_response');
     }
     archives = data.rows.map(rowToArchive).filter(Boolean);
+    archiveFileIds = new Set(archives.map((item) => item.fileId).filter(Boolean));
     buildFilterOptions();
     updateSummary();
+    renderDashboard();
     applyFilters();
     const loadedAt = new Intl.DateTimeFormat('id-ID', {
       dateStyle: 'medium', timeStyle: 'short'
@@ -697,6 +748,15 @@ function buildFilterOptions() {
   setOptions(elements.year, years, 'Semua tahun');
   setOptions(elements.category, categories, 'Semua kategori');
   updateMonthOptions();
+  fillNameList(elements.senderList, archives.map((item) => item.pengirim));
+  fillNameList(elements.destinationList, archives.map((item) => item.tujuan));
+}
+
+function fillNameList(datalist, values) {
+  const unique = [...new Set(values.map((value) => clean(value))
+    .filter((value) => value && value.toLowerCase() !== 'belum terbaca'))]
+    .sort((a, b) => a.localeCompare(b, 'id'));
+  datalist.replaceChildren(...unique.map((value) => new Option(value)));
 }
 
 function updateMonthOptions() {
@@ -720,17 +780,36 @@ function updateSummary() {
   elements.years.textContent = years.length ? `${Math.min(...years)}–${Math.max(...years)}` : '—';
 }
 
+function fullTextActiveForCurrentQuery() {
+  return elements.fullTextToggle.checked && fullTextQuery !== ''
+    && fullTextQuery === elements.query.value.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function updateMoreFiltersBadge() {
+  const active = [elements.sender.value, elements.destination.value]
+    .filter((value) => value.trim() !== '').length;
+  elements.moreFiltersBadge.hidden = active === 0;
+  elements.moreFiltersBadge.textContent = active ? String(active) : '';
+}
+
 function applyFilters() {
   const words = elements.query.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const year = Number(elements.year.value) || null;
   const month = Number(elements.month.value) || null;
   const category = elements.category.value;
+  const sender = elements.sender.value.trim().toLowerCase();
+  const destination = elements.destination.value.trim().toLowerCase();
+  const useFullText = fullTextActiveForCurrentQuery();
+  updateMoreFiltersBadge();
 
   filteredArchives = archives
     .filter((item) => !year || item.tahun === year)
     .filter((item) => !month || item.bulan === month)
     .filter((item) => !category || item.kategori === category)
-    .filter((item) => words.every((word) => item.searchText.includes(word)))
+    .filter((item) => !sender || item.pengirim.toLowerCase().includes(sender))
+    .filter((item) => !destination || item.tujuan.toLowerCase().includes(destination))
+    .filter((item) => words.every((word) => item.searchText.includes(word))
+      || (useFullText && item.fileId && fullTextIds.has(item.fileId)))
     .sort((a, b) => (b.tahun || 0) - (a.tahun || 0)
       || (b.bulan || 0) - (a.bulan || 0)
       || b.tanggalSort - a.tanggalSort
@@ -765,11 +844,22 @@ function renderResults() {
     return;
   }
 
+  const words = elements.query.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const useFullText = fullTextActiveForCurrentQuery();
   const fragment = document.createDocumentFragment();
   for (const item of filteredArchives.slice(0, visibleCount)) {
     const card = document.createElement('article');
     card.className = 'result-card';
 
+    const thumb = document.createElement('div');
+    thumb.className = 'result-thumb';
+    thumb.textContent = 'Dokumen';
+    thumb.setAttribute('aria-hidden', 'true');
+    if (item.fileId) thumb.dataset.fileId = item.fileId;
+    card.append(thumb);
+
+    const body = document.createElement('div');
+    body.className = 'result-body';
     const top = document.createElement('div');
     top.className = 'result-top';
     const heading = document.createElement('div');
@@ -777,13 +867,19 @@ function renderResults() {
       createText('div', 'meta', `${item.noArsip || 'Tanpa nomor arsip'} • ${periodLabel(item)}`),
       createText('h3', '', item.judul || 'Dokumen tanpa judul')
     );
-    top.append(heading, createText('span', 'badge', item.kategori));
-    card.append(top);
+    const badges = document.createElement('div');
+    badges.append(createText('span', 'badge', item.kategori));
+    const metadataMatch = words.every((word) => item.searchText.includes(word));
+    if (useFullText && item.fileId && fullTextIds.has(item.fileId) && !metadataMatch) {
+      badges.append(document.createTextNode(' '), createText('span', 'badge badge-isi', 'Cocok di isi dokumen'));
+    }
+    top.append(heading, badges);
+    body.append(top);
 
-    if (item.pengirim) card.append(createText('p', '', `Pengirim: ${item.pengirim}`));
-    if (item.nomorSurat) card.append(createText('p', 'meta', `Nomor: ${item.nomorSurat}`));
+    if (item.pengirim) body.append(createText('p', '', `Pengirim: ${item.pengirim}`));
+    if (item.nomorSurat) body.append(createText('p', 'meta', `Nomor: ${item.nomorSurat}`));
     if (item.ringkasanIsi && item.ringkasanIsi.toLowerCase() !== 'belum terbaca') {
-      card.append(createText('p', '', item.ringkasanIsi));
+      body.append(createText('p', '', item.ringkasanIsi));
     }
 
     const actions = document.createElement('div');
@@ -800,11 +896,273 @@ function renderResults() {
       downloadButton.addEventListener('click', () => downloadArchive(item, downloadButton));
       actions.append(downloadButton);
     }
-    card.append(actions);
+    body.append(actions);
+    card.append(body);
     fragment.append(card);
   }
   elements.results.append(fragment);
   elements.loadMore.hidden = visibleCount >= filteredArchives.length;
+  observeThumbnails();
+}
+
+/* ------------------------------------------------------------------ */
+/* Thumbnail halaman pertama (ringan: hanya yang terlihat, antrean    */
+/* maks. 3 permintaan bersamaan, cache per sesi, gagal = placeholder) */
+/* ------------------------------------------------------------------ */
+
+function observeThumbnails() {
+  const boxes = elements.results.querySelectorAll('.result-thumb[data-file-id]');
+  if (!boxes.length) return;
+  if (!('IntersectionObserver' in window)) {
+    boxes.forEach((box) => queueThumbnail(box));
+    return;
+  }
+  if (!thumbObserver) {
+    thumbObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          thumbObserver.unobserve(entry.target);
+          queueThumbnail(entry.target);
+        }
+      }
+    }, { rootMargin: '240px 0px' });
+  }
+  boxes.forEach((box) => {
+    const cached = thumbCache.get(box.dataset.fileId);
+    if (cached !== undefined) paintThumbnail(box, cached);
+    else thumbObserver.observe(box);
+  });
+}
+
+function paintThumbnail(box, dataUrl) {
+  if (!dataUrl) {
+    box.textContent = 'Tanpa pratinjau';
+    return;
+  }
+  const img = document.createElement('img');
+  img.alt = '';
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  img.src = dataUrl;
+  box.replaceChildren(img);
+}
+
+function queueThumbnail(box) {
+  const fileId = box.dataset.fileId;
+  if (!fileId) return;
+  const cached = thumbCache.get(fileId);
+  if (cached !== undefined) {
+    paintThumbnail(box, cached);
+    return;
+  }
+  if (!thumbQueue.some((queued) => queued.dataset.fileId === fileId)) {
+    thumbQueue.push(box);
+  }
+  pumpThumbnailQueue();
+}
+
+function pumpThumbnailQueue() {
+  while (thumbActive < THUMB_CONCURRENCY && thumbQueue.length) {
+    const box = thumbQueue.shift();
+    const fileId = box.dataset.fileId;
+    const cached = thumbCache.get(fileId);
+    if (cached !== undefined) {
+      paintThumbnail(box, cached);
+      continue;
+    }
+    thumbActive += 1;
+    fetchThumbnail(fileId)
+      .then((dataUrl) => {
+        if (thumbCache.size > 400) thumbCache.clear();
+        thumbCache.set(fileId, dataUrl);
+        elements.results
+          .querySelectorAll(`.result-thumb[data-file-id="${CSS.escape(fileId)}"]`)
+          .forEach((target) => paintThumbnail(target, dataUrl));
+      })
+      .finally(() => {
+        thumbActive -= 1;
+        pumpThumbnailQueue();
+      });
+  }
+}
+
+async function fetchThumbnail(fileId) {
+  try {
+    if (!currentSession?.sessionToken) return '';
+    // Hormati mode hemat data: daftar tetap tampil tanpa thumbnail.
+    if (navigator.connection?.saveData) return '';
+    const data = await callBackend('fileThumbnail', {
+      sessionToken: currentSession.sessionToken,
+      fileId
+    });
+    maybeRotateSession(data);
+    const mimeType = safeMimeType(data.thumbnailMimeType);
+    const base64 = clean(data.thumbnailBase64).replace(/\s+/g, '');
+    // Backend membatasi 512 KB; di klien tolak yang tidak wajar besar.
+    if (!base64 || !mimeType.startsWith('image/') || base64.length > 720000) return '';
+    return `data:${mimeType};base64,${base64}`;
+  } catch {
+    // Thumbnail gagal tidak boleh mengganggu daftar maupun unduhan.
+    return '';
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Pencarian isi dokumen (action searchFullText backend)              */
+/* ------------------------------------------------------------------ */
+
+async function runFullTextSearch() {
+  const query = elements.query.value.trim().replace(/\s+/g, ' ');
+  const seq = ++fullTextSeq;
+  if (!elements.fullTextToggle.checked || !currentSession?.sessionToken) {
+    fullTextIds = new Set();
+    fullTextQuery = '';
+    elements.fullTextStatus.textContent = '';
+    elements.fullTextStatus.classList.remove('error');
+    applyFilters();
+    return;
+  }
+  if (query.length < 2) {
+    fullTextIds = new Set();
+    fullTextQuery = '';
+    elements.fullTextStatus.classList.remove('error');
+    elements.fullTextStatus.textContent = query.length === 1
+      ? 'Kata kunci isi dokumen minimal 2 karakter.'
+      : '';
+    applyFilters();
+    return;
+  }
+  elements.fullTextStatus.classList.remove('error');
+  elements.fullTextStatus.textContent = 'Mencari di isi dokumen…';
+  try {
+    const data = await callBackend('searchFullText', {
+      sessionToken: currentSession.sessionToken,
+      query,
+      limit: 100
+    });
+    if (seq !== fullTextSeq) return;
+    maybeRotateSession(data);
+    const files = Array.isArray(data.files) ? data.files : [];
+    fullTextIds = new Set(files.map((file) => clean(file?.id)).filter(Boolean));
+    fullTextQuery = query.toLowerCase();
+    const inIndex = [...fullTextIds].filter((id) => archiveFileIds.has(id)).length;
+    elements.fullTextStatus.textContent = inIndex
+      ? `${inIndex.toLocaleString('id-ID')} dokumen cocok di isi dokumen${data.truncated ? ' (hasil dibatasi, persempit kata kunci)' : ''}.`
+      : 'Tidak ada dokumen yang cocok di isi dokumen untuk kata kunci ini.';
+  } catch (error) {
+    if (seq !== fullTextSeq) return;
+    fullTextIds = new Set();
+    fullTextQuery = '';
+    if (isAccessError(error)) {
+      handleAccessLost('Sesi Anda sudah berakhir atau akses berubah. Silakan masuk kembali.');
+      return;
+    }
+    elements.fullTextStatus.classList.add('error');
+    elements.fullTextStatus.textContent = 'Pencarian isi dokumen gagal. Hasil dari judul/metadata tetap ditampilkan.';
+  }
+  applyFilters();
+}
+
+function scheduleFullTextSearch() {
+  clearTimeout(fullTextTimer);
+  if (!elements.fullTextToggle.checked) return;
+  fullTextTimer = setTimeout(runFullTextSearch, 650);
+}
+
+/* ------------------------------------------------------------------ */
+/* Dashboard statistik (grafik batang CSS murni dari indeks sesi)     */
+/* ------------------------------------------------------------------ */
+
+function barRow(label, count, max) {
+  const row = document.createElement('div');
+  row.className = 'bar-row';
+  const track = document.createElement('div');
+  track.className = 'bar-track';
+  const fill = document.createElement('div');
+  fill.className = 'bar-fill';
+  fill.style.width = `${max ? Math.max(1, Math.round(count / max * 100)) : 0}%`;
+  track.append(fill);
+  row.append(
+    createText('span', 'bar-label', label),
+    track,
+    createText('span', 'bar-count', count.toLocaleString('id-ID'))
+  );
+  return row;
+}
+
+function renderBarChart(container, entries) {
+  container.replaceChildren();
+  if (!entries.length) {
+    container.append(createText('p', 'meta', 'Data belum dimuat.'));
+    return;
+  }
+  const max = Math.max(...entries.map((entry) => entry.count));
+  const fragment = document.createDocumentFragment();
+  for (const entry of entries) fragment.append(barRow(entry.label, entry.count, max));
+  container.append(fragment);
+}
+
+function renderDashboard() {
+  const years = archives.map((item) => item.tahun).filter(Boolean);
+  elements.dashTotal.textContent = archives.length.toLocaleString('id-ID');
+  elements.dashIncoming.textContent = archives
+    .filter((item) => item.kategori === 'Surat Masuk').length.toLocaleString('id-ID');
+  elements.dashOutgoing.textContent = archives
+    .filter((item) => item.kategori === 'Surat Keluar').length.toLocaleString('id-ID');
+  elements.dashYears.textContent = years.length ? `${Math.min(...years)}–${Math.max(...years)}` : '—';
+
+  const byCategory = new Map();
+  for (const item of archives) {
+    byCategory.set(item.kategori, (byCategory.get(item.kategori) || 0) + 1);
+  }
+  renderBarChart(elements.dashCategoryChart, [...byCategory.entries()]
+    .map(([label, count]) => ({ label, count }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'id')));
+
+  const byMonth = new Map();
+  for (const item of archives) {
+    const key = `${item.tahun || 0}-${item.bulan || 0}`;
+    if (!byMonth.has(key)) {
+      byMonth.set(key, {
+        tahun: item.tahun || 0,
+        bulan: item.bulan || 0,
+        label: !item.tahun
+          ? 'Tahun tidak diketahui'
+          : item.bulan
+            ? `${MONTHS[item.bulan - 1]} ${item.tahun}`
+            : `${item.tahun} (bulan tidak diketahui)`,
+        count: 0
+      });
+    }
+    byMonth.get(key).count += 1;
+  }
+  renderBarChart(elements.dashMonthChart, [...byMonth.values()]
+    .sort((a, b) => a.tahun - b.tahun || a.bulan - b.bulan));
+
+  elements.dashLatest.replaceChildren();
+  if (!archives.length) {
+    elements.dashLatest.append(createText('p', 'meta', 'Data belum dimuat.'));
+    return;
+  }
+  const latest = [...archives]
+    .sort((a, b) => b.tanggalSort - a.tanggalSort
+      || (b.tahun || 0) - (a.tahun || 0)
+      || (b.bulan || 0) - (a.bulan || 0)
+      || b.noArsip.localeCompare(a.noArsip, 'id'))
+    .slice(0, 10);
+  const fragment = document.createDocumentFragment();
+  for (const item of latest) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'dash-latest-item';
+    button.append(
+      createText('span', 'dash-latest-title', item.judul || 'Dokumen tanpa judul'),
+      createText('span', 'dash-latest-meta', `${item.noArsip} • ${periodLabel(item)}`)
+    );
+    button.addEventListener('click', () => showDetail(item));
+    fragment.append(button);
+  }
+  elements.dashLatest.append(fragment);
 }
 
 function addDetailField(label, value) {
@@ -1109,7 +1467,7 @@ async function logout() {
     } catch {
       // GIS mungkin belum termuat; sesi lokal sudah dibersihkan.
     }
-    navigateTo(currentRoute === 'template' ? 'template' : 'arsip');
+    navigateTo(routeNeedsLogin(currentRoute) ? currentRoute : 'arsip');
     showAuth({
       status: 'Anda sudah keluar.',
       detail: 'Masuk kembali dengan akun Google yang disetujui untuk melanjutkan.'
@@ -1127,7 +1485,20 @@ let searchTimer;
 elements.query.addEventListener('input', () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(applyFilters, 180);
+  scheduleFullTextSearch();
 });
+elements.fullTextToggle.addEventListener('change', runFullTextSearch);
+elements.moreFiltersToggle.addEventListener('click', () => {
+  const open = elements.moreFiltersPanel.hidden;
+  elements.moreFiltersPanel.hidden = !open;
+  elements.moreFiltersToggle.setAttribute('aria-expanded', String(open));
+});
+for (const input of [elements.sender, elements.destination]) {
+  input.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(applyFilters, 180);
+  });
+}
 elements.year.addEventListener('change', () => {
   updateMonthOptions();
   applyFilters();
@@ -1138,6 +1509,14 @@ elements.reset.addEventListener('click', () => {
   elements.query.value = '';
   elements.year.value = '';
   elements.category.value = '';
+  elements.sender.value = '';
+  elements.destination.value = '';
+  elements.fullTextToggle.checked = false;
+  fullTextSeq += 1;
+  fullTextIds = new Set();
+  fullTextQuery = '';
+  elements.fullTextStatus.textContent = '';
+  elements.fullTextStatus.classList.remove('error');
   updateMonthOptions();
   elements.month.value = '';
   applyFilters();

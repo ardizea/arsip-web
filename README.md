@@ -19,7 +19,19 @@ Rute halaman (hash routing, tanpa memindahkan file):
 - `#/alat-pdf` — Alat PDF (tanpa login, proses lokal di browser)
 - `#/template` — Template format surat (login Google + persetujuan admin,
   sama seperti Arsip)
+- `#/dashboard` — Dashboard statistik arsip (login sama seperti Arsip;
+  tombol Dashboard di bar pengguna dekat Keluar)
 - `#/kegiatan` — rute lama, diarahkan ke `#/alat-pdf`
+
+Fitur Arsip: pencarian metadata, pilihan "Cari juga di isi dokumen"
+(action backend `searchFullText`, teks terindeks Google Drive termasuk OCR
+Drive — dokumen yang teksnya belum terbaca mungkin tidak ditemukan),
+thumbnail halaman pertama yang dimuat malas hanya untuk kartu yang terlihat
+(action `fileThumbnail`, maks. 3 permintaan bersamaan, cache per sesi,
+dilewati pada mode hemat data), serta panel "Filter lainnya" berisi filter
+Pengirim/Tujuan dengan saran nama dari indeks. Seluruh portal mendukung
+mode gelap (tombol di menu navigasi; kunjungan pertama mengikuti sistem,
+pilihan disimpan di localStorage perangkat).
 
 ## Menu Template: menambah format asli
 

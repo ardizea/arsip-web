@@ -7,6 +7,7 @@
   <meta name="theme-color" content="#0b5cad">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com; style-src 'self' https://accounts.google.com; img-src 'self' data: blob:; connect-src https://accounts.google.com https://script.google.com https://script.googleusercontent.com; frame-src https://accounts.google.com blob:; object-src 'none'; base-uri 'self'; form-action 'none'">
   <title>Portal Layanan Dishub</title>
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="styles.css">
   <script src="config.js" defer></script>
   <script src="https://accounts.google.com/gsi/client" defer></script>
@@ -30,6 +31,7 @@
         </p>
         <div class="user-actions">
           <button id="refreshButton" class="button secondary" type="button">Muat ulang data</button>
+          <a id="dashboardButton" class="button secondary" href="#/dashboard">Dashboard</a>
           <button id="logoutButton" class="button secondary" type="button">Keluar</button>
         </div>
       </div>
@@ -41,6 +43,7 @@
     <a id="navArchive" class="nav-link" href="#/arsip">Arsip</a>
     <a id="navPdfTools" class="nav-link" href="#/alat-pdf">Alat PDF</a>
     <a id="navTemplate" class="nav-link" href="#/template">Template</a>
+    <button id="themeToggle" class="nav-link theme-toggle" type="button" aria-pressed="false">Mode gelap</button>
   </nav>
 
   <main class="wrap">
@@ -116,6 +119,14 @@
             <label for="query">Kata kunci</label>
             <input id="query" name="query" type="search" autocomplete="off" placeholder="Judul, pengirim, nomor, tujuan, atau isi dokumen">
           </div>
+          <div class="fulltext-row">
+            <label class="check-label" for="fullTextToggle">
+              <input id="fullTextToggle" type="checkbox">
+              Cari juga di isi dokumen
+            </label>
+            <p class="fulltext-note">Memakai teks yang sudah terindeks Google Drive (termasuk hasil OCR Drive). Dokumen yang teksnya belum terbaca mungkin tidak ditemukan lewat isi.</p>
+          </div>
+          <p id="fullTextStatus" class="status fulltext-status" role="status" aria-live="polite"></p>
           <div class="filters">
             <div class="field">
               <label for="yearFilter">Tahun</label>
@@ -130,6 +141,23 @@
               <select id="categoryFilter"><option value="">Semua kategori</option></select>
             </div>
             <button id="resetButton" class="button ghost" type="button">Reset</button>
+          </div>
+          <div class="more-filters-row">
+            <button id="moreFiltersToggle" class="button ghost small" type="button" aria-expanded="false" aria-controls="moreFiltersPanel">
+              Filter lainnya<span id="moreFiltersBadge" class="filter-badge" hidden></span>
+            </button>
+          </div>
+          <div id="moreFiltersPanel" class="more-filters" hidden>
+            <div class="field">
+              <label for="senderFilter">Pengirim</label>
+              <input id="senderFilter" type="search" autocomplete="off" list="senderList" placeholder="Ketik nama pengirim…">
+              <datalist id="senderList"></datalist>
+            </div>
+            <div class="field">
+              <label for="destinationFilter">Tujuan</label>
+              <input id="destinationFilter" type="search" autocomplete="off" list="destinationList" placeholder="Ketik nama tujuan…">
+              <datalist id="destinationList"></datalist>
+            </div>
           </div>
         </form>
         <p id="status" class="status" role="status" aria-live="polite"></p>
@@ -146,6 +174,29 @@
         </div>
       </section>
     </div>
+
+    <section id="dashboardSection" aria-labelledby="dashboardHeading" hidden>
+      <h2 id="dashboardHeading">Dashboard Arsip</h2>
+      <p class="home-intro">Ringkasan jumlah arsip berdasarkan indeks yang sudah dimuat pada sesi ini.</p>
+      <section class="summary" aria-label="Ringkasan dashboard">
+        <article><strong id="dashTotal">—</strong><span>Total arsip</span></article>
+        <article><strong id="dashIncoming">—</strong><span>Surat Masuk</span></article>
+        <article><strong id="dashOutgoing">—</strong><span>Surat Keluar</span></article>
+        <article><strong id="dashYears">—</strong><span>Tahun arsip</span></article>
+      </section>
+      <section class="panel" aria-labelledby="dashCategoryHeading">
+        <h3 id="dashCategoryHeading" class="dash-heading">Arsip per kategori</h3>
+        <div id="dashCategoryChart" class="bar-chart"></div>
+      </section>
+      <section class="panel" aria-labelledby="dashMonthHeading">
+        <h3 id="dashMonthHeading" class="dash-heading">Arsip per bulan</h3>
+        <div id="dashMonthChart" class="bar-chart"></div>
+      </section>
+      <section class="panel" aria-labelledby="dashLatestHeading">
+        <h3 id="dashLatestHeading" class="dash-heading">Arsip terbaru</h3>
+        <div id="dashLatest" class="dash-latest"></div>
+      </section>
+    </section>
   </main>
 
   <dialog id="detailDialog" aria-labelledby="detailTitle">
