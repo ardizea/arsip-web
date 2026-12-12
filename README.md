@@ -115,3 +115,11 @@ dan tombol **Keluar** dipakai untuk mengurangi risiko tersebut. Keluar akan
 memanggil backend, menghapus sesi lokal, membersihkan data arsip dari halaman,
 dan menonaktifkan pemilihan akun otomatis Google bila tersedia. Pada perangkat
 bersama, pengguna harus menekan **Keluar** setelah selesai.
+
+## Update aplikasi Android
+
+Folder `update/` melayani auto-update aplikasi Android Arsip:
+`update/version.json` (versionCode, versionName, urlApk, catatan, ukuran,
+sha256 — tanpa rahasia) dan APK rilis `update/Arsip-Dishub-v<versi>.apk`.
+Aplikasi memeriksa berkas ini saat dibuka; menerbitkan versi baru cukup
+mengunggah APK baru dan memperbarui version.json.
