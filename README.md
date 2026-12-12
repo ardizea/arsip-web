@@ -123,3 +123,10 @@ Folder `update/` melayani auto-update aplikasi Android Arsip:
 sha256 — tanpa rahasia) dan APK rilis `update/Arsip-Dishub-v<versi>.apk`.
 Aplikasi memeriksa berkas ini saat dibuka; menerbitkan versi baru cukup
 mengunggah APK baru dan memperbarui version.json.
+
+Tombol "Download aplikasi android" di kiri atas header (di bawah label
+Dinas Perhubungan) hanya tampil setelah pengguna login; tautannya mengarah
+ke salinan APK v2.2.0 di Google Drive akun arsip
+(`Arsip-Dishub-v2.2.0.apk`, anyone-with-link reader — APK yang sama sudah
+publik di folder `update/`). Bila APK di Drive diganti versi baru,
+perbarui href tombol `#androidDownload` di `index.html`.

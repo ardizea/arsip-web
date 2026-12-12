@@ -35,6 +35,7 @@ const elements = {
   checkAccess: document.querySelector('#checkAccessButton'),
   archiveSection: document.querySelector('#archiveSection'),
   userBar: document.querySelector('#userBar'),
+  androidDownload: document.querySelector('#androidDownload'),
   userName: document.querySelector('#userName'),
   userEmail: document.querySelector('#userEmail'),
   query: document.querySelector('#query'),
@@ -150,6 +151,7 @@ function showRoute(route) {
     elements.templateSection.hidden = true;
     elements.dashboardSection.hidden = true;
     elements.userBar.hidden = true;
+    elements.androidDownload.hidden = true;
     return;
   }
   if (currentUser) {
@@ -316,6 +318,7 @@ function showAuth({ status, detail = '', checkLabel = '', error = false }) {
   elements.templateSection.hidden = true;
   elements.dashboardSection.hidden = true;
   elements.userBar.hidden = true;
+  elements.androidDownload.hidden = true;
   // Tampilan masuk hanya dibuka pada rute berlogin (Arsip/Template); pada
   // Beranda/Alat PDF status tetap disimpan agar tidak hilang saat pindah halaman.
   updateAuthHeading();
@@ -334,6 +337,7 @@ function showArchive() {
   elements.templateSection.hidden = currentRoute !== 'template';
   elements.dashboardSection.hidden = currentRoute !== 'dashboard';
   elements.userBar.hidden = !routeNeedsLogin(currentRoute);
+  elements.androidDownload.hidden = !routeNeedsLogin(currentRoute);
   elements.refresh.hidden = currentRoute !== 'arsip' && currentRoute !== 'dashboard';
   elements.userName.textContent = currentUser?.name || '';
   elements.userName.hidden = !currentUser?.name;
