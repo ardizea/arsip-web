@@ -20,11 +20,14 @@ const OPENABLE_TYPES = new Set([...PREVIEW_FRAME_TYPES, 'image/png', 'image/jpeg
 const elements = {
   homeSection: document.querySelector('#homeSection'),
   pdfSection: document.querySelector('#pdfSection'),
+  templateSection: document.querySelector('#templateSection'),
   navHome: document.querySelector('#navHome'),
   navArchive: document.querySelector('#navArchive'),
   navPdfTools: document.querySelector('#navPdfTools'),
+  navTemplate: document.querySelector('#navTemplate'),
   authSection: document.querySelector('#authSection'),
   authHeading: document.querySelector('#authHeading'),
+  authIntro: document.querySelector('#authIntro'),
   authStatus: document.querySelector('#authStatus'),
   authDetail: document.querySelector('#authDetail'),
   googleButton: document.querySelector('#googleButton'),
@@ -79,7 +82,23 @@ let lastAuthView = null;
 function getRoute() {
   const hash = window.location.hash.replace(/^#\/?/, '');
   if (hash === 'kegiatan') return 'alat-pdf';
-  return ['arsip', 'alat-pdf'].includes(hash) ? hash : 'home';
+  return ['arsip', 'alat-pdf', 'template'].includes(hash) ? hash : 'home';
+}
+
+// Rute yang memakai login yang sama: Arsip dan Template berbagi sesi,
+// status persetujuan, dan layar masuk yang sama persis.
+function routeNeedsLogin(route) {
+  return route === 'arsip' || route === 'template';
+}
+
+function updateAuthHeading() {
+  if (currentRoute === 'template') {
+    elements.authHeading.textContent = 'Masuk untuk melihat template';
+    elements.authIntro.textContent = 'Template hanya ditampilkan setelah akun Anda disetujui oleh admin.';
+  } else {
+    elements.authHeading.textContent = 'Masuk untuk melihat arsip';
+    elements.authIntro.textContent = 'Arsip hanya ditampilkan setelah akun Anda disetujui oleh admin.';
+  }
 }
 
 function showRoute(route) {
@@ -87,14 +106,18 @@ function showRoute(route) {
   const isHome = route === 'home';
   const isArchive = route === 'arsip';
   const isPdfTools = route === 'alat-pdf';
+  const isTemplate = route === 'template';
   elements.homeSection.hidden = !isHome;
   elements.pdfSection.hidden = !isPdfTools;
   elements.navHome.setAttribute('aria-current', isHome ? 'page' : 'false');
   elements.navArchive.setAttribute('aria-current', isArchive ? 'page' : 'false');
   elements.navPdfTools.setAttribute('aria-current', isPdfTools ? 'page' : 'false');
-  if (isHome || isPdfTools) {
+  elements.navTemplate.setAttribute('aria-current', isTemplate ? 'page' : 'false');
+  updateAuthHeading();
+  if (!routeNeedsLogin(route)) {
     elements.authSection.hidden = true;
     elements.archiveSection.hidden = true;
+    elements.templateSection.hidden = true;
     elements.userBar.hidden = true;
     return;
   }
@@ -259,10 +282,12 @@ function setAuthBusy(busy) {
 function showAuth({ status, detail = '', checkLabel = '', error = false }) {
   lastAuthView = { status, detail, checkLabel, error };
   elements.archiveSection.hidden = true;
+  elements.templateSection.hidden = true;
   elements.userBar.hidden = true;
-  // Tampilan masuk hanya dibuka pada rute Arsip; pada Beranda/Alat PDF
-  // status tetap disimpan agar tidak hilang saat pindah halaman.
-  elements.authSection.hidden = currentRoute !== 'arsip';
+  // Tampilan masuk hanya dibuka pada rute berlogin (Arsip/Template); pada
+  // Beranda/Alat PDF status tetap disimpan agar tidak hilang saat pindah halaman.
+  updateAuthHeading();
+  elements.authSection.hidden = !routeNeedsLogin(currentRoute);
   elements.authStatus.textContent = status;
   elements.authStatus.classList.toggle('error', error);
   elements.authDetail.textContent = detail;
@@ -274,7 +299,9 @@ function showAuth({ status, detail = '', checkLabel = '', error = false }) {
 function showArchive() {
   elements.authSection.hidden = true;
   elements.archiveSection.hidden = currentRoute !== 'arsip';
-  elements.userBar.hidden = currentRoute !== 'arsip';
+  elements.templateSection.hidden = currentRoute !== 'template';
+  elements.userBar.hidden = !routeNeedsLogin(currentRoute);
+  elements.refresh.hidden = currentRoute !== 'arsip';
   elements.userName.textContent = currentUser?.name || '';
   elements.userName.hidden = !currentUser?.name;
   elements.userEmail.textContent = currentUser?.email || '';
@@ -1021,6 +1048,46 @@ async function downloadArchive(item, button) {
   }
 }
 
+// Titik sambung unduhan Template (dipakai template.js). File template asli
+// nanti disimpan di Drive dan diunduh lewat backend yang memeriksa sesi yang
+// sama seperti unduhan Arsip — tidak pernah ditaruh di repo publik ini.
+// Catatan: backend ter-deploy saat ini hanya mengizinkan fileContent untuk
+// file di folder arsip terdaftar/indeks, jadi sebelum fileId template diisi
+// backend perlu endpoint/otorisasi template tersendiri (lihat README).
+async function downloadDriveFile(fileId, fallbackName) {
+  if (!currentSession?.sessionToken) {
+    handleAccessLost();
+    throw new BackendError('Sesi Anda tidak lagi berlaku. Silakan masuk kembali.', 'session_expired');
+  }
+  let data;
+  try {
+    data = await callBackend('fileContent', {
+      sessionToken: currentSession.sessionToken,
+      fileId
+    });
+  } catch (error) {
+    if (isAccessError(error)) {
+      handleAccessLost('Sesi Anda sudah berakhir atau akses berubah. Silakan masuk kembali.');
+    }
+    throw error;
+  }
+  maybeRotateSession(data);
+  const mimeType = safeMimeType(data.mimeType);
+  const blob = base64ToBlob(data.base64, mimeType);
+  const name = safeFileName(data.name, { judul: fallbackName });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.rel = 'noopener';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { name, size: blob.size };
+}
+window.PortalDownloadDriveFile = downloadDriveFile;
+
 async function logout() {
   if (logoutBusy) return;
   logoutBusy = true;
@@ -1044,10 +1111,10 @@ async function logout() {
     } catch {
       // GIS mungkin belum termuat; sesi lokal sudah dibersihkan.
     }
-    navigateTo('arsip');
+    navigateTo(currentRoute === 'template' ? 'template' : 'arsip');
     showAuth({
       status: 'Anda sudah keluar.',
-      detail: 'Masuk kembali dengan akun Google yang disetujui untuk melihat arsip.'
+      detail: 'Masuk kembali dengan akun Google yang disetujui untuk melanjutkan.'
     });
     initializeGoogle();
     elements.googleButton.hidden = !configIsReady();

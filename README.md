@@ -8,14 +8,45 @@ hapus & urutkan halaman, putar, gambar jadi PDF, PDF jadi gambar, nomor
 halaman, watermark, dan kompres sederhana. Semua proses PDF berjalan lokal
 di browser pengguna (file tidak diunggah ke server) memakai pdf-lib dan
 PDF.js yang ditanam di folder `vendor/`; tidak ada library yang dimuat dari
-CDN/server luar. Menu lain ditambah bertahap satu per satu.
+CDN/server luar. Menu ketiga adalah Template format surat/dokumen kantor,
+memakai login dan persetujuan admin yang sama persis seperti Arsip (sesi
+backend yang sama). Menu lain ditambah bertahap satu per satu.
 
 Rute halaman (hash routing, tanpa memindahkan file):
 
 - `#/` — Beranda/menu layanan
 - `#/arsip` — Arsip Sekretariat (login Google + persetujuan admin)
 - `#/alat-pdf` — Alat PDF (tanpa login, proses lokal di browser)
+- `#/template` — Template format surat (login Google + persetujuan admin,
+  sama seperti Arsip)
 - `#/kegiatan` — rute lama, diarahkan ke `#/alat-pdf`
+
+## Menu Template: menambah format asli
+
+Daftar template adalah manifest `TEMPLATE_KATEGORI` di `template.js`
+(kategori → entri `{ nama, keterangan, format, fileId, contoh }`). Saat ini
+semua entri masih contoh (`fileId` kosong, `contoh: true`, tombol Unduh
+nonaktif) karena format asli belum dikirim admin.
+
+Untuk mengisi format asli nanti:
+
+1. Upload file format ke folder Drive khusus template milik akun arsip.
+   **Jangan** menaruh file template (terutama berkop resmi) di repository
+   publik ini — siapa pun yang tahu alamatnya bisa mengunduh.
+2. Isi `fileId` entri terkait dengan ID file Drive tersebut, hapus
+   `contoh: true`, sesuaikan nama/keterangan/format. Entri/kategori baru
+   tinggal ditambah ke manifest.
+3. Tombol Unduh memanggil `window.PortalDownloadDriveFile` (di `app.js`)
+   yang meminta isi file ke backend dengan sesi login, sama seperti unduhan
+   Arsip. **Prasyarat backend:** backend ter-deploy saat ini hanya
+   mengizinkan action `fileContent` untuk file yang berada di folder arsip
+   terdaftar (Pengaturan) atau terindeks di kolom K; file template di
+   folder lain akan ditolak (`not_found`). Karena itu, sebelum `fileId`
+   pertama diisi, backend Apps Script perlu endpoint/otorisasi template
+   tersendiri (mis. action `templateContent` dengan folder template yang
+   dikonfigurasi terpisah). Jangan menambahkan folder template ke
+   Pengaturan folder arsip: folder itu ikut dipindai ScanWorker dan file
+   template akan terindeks sebagai arsip.
 
 ## Konfigurasi publik
 
