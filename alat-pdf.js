@@ -1,8 +1,9 @@
 'use strict';
 
 /* Alat PDF: semua proses berjalan lokal di browser pengguna.
-   File tidak pernah diunggah ke server mana pun. Library pdf-lib dan
-   PDF.js ditanam di folder vendor/ dan dimuat hanya saat alat dibuka. */
+   File tidak pernah diunggah ke server mana pun. Library pdf-lib,
+   PDF.js, dan qrcode-generator ditanam di folder vendor/ dan dimuat
+   hanya saat alat dibuka. Isi QR Code juga tidak dikirim ke mana pun. */
 
 const PDF_TOOLS = [
   { id: 'gabung', title: 'Gabung PDF', desc: 'Beberapa file PDF menjadi satu.' },
@@ -13,7 +14,8 @@ const PDF_TOOLS = [
   { id: 'pdf-gambar', title: 'PDF jadi gambar', desc: 'Setiap halaman menjadi JPG/PNG.' },
   { id: 'nomor', title: 'Nomor halaman', desc: 'Tambahkan nomor di tiap halaman.' },
   { id: 'watermark', title: 'Watermark teks', desc: 'Teks miring transparan di tiap halaman.' },
-  { id: 'kompres', title: 'Kompres PDF', desc: 'Perkecil ukuran file PDF.' }
+  { id: 'kompres', title: 'Kompres PDF', desc: 'Perkecil ukuran file PDF.' },
+  { id: 'qr', title: 'Pembuat QR Code', desc: 'Link atau teks menjadi QR Code untuk dipindai.' }
 ];
 
 const LARGE_FILE_BYTES = 25 * 1024 * 1024;
@@ -39,6 +41,58 @@ function loadVendor() {
     vendorPromise.catch(() => { vendorPromise = null; });
   }
   return vendorPromise;
+}
+
+let qrVendorPromise = null;
+
+function loadQrVendor() {
+  if (!qrVendorPromise) {
+    qrVendorPromise = (async () => {
+      if (!window.qrcode) await loadScript('vendor/qrcode.js');
+      if (window.qrcode.stringToBytesFuncs && window.qrcode.stringToBytesFuncs['UTF-8']) {
+        window.qrcode.stringToBytes = window.qrcode.stringToBytesFuncs['UTF-8'];
+      }
+    })();
+    qrVendorPromise.catch(() => { qrVendorPromise = null; });
+  }
+  return qrVendorPromise;
+}
+
+/* Membuat matriks QR dari teks, 100% lokal di browser. */
+async function buildQrMatrix(text) {
+  await loadQrVendor();
+  const qr = window.qrcode(0, 'M'); // 0 = ukuran (versi) dipilih otomatis
+  qr.addData(text, 'Byte');
+  try {
+    qr.make();
+  } catch (error) {
+    throw new Error('Teks terlalu panjang untuk QR Code. Persingkat teks/link-nya lalu coba lagi.');
+  }
+  return qr;
+}
+
+/* Menggambar QR ke canvas persegi sizePx, hitam di atas putih,
+   dengan zona tenang (margin) 4 modul sesuai standar QR. */
+async function buildQrCanvas(text, sizePx) {
+  const qr = await buildQrMatrix(text);
+  const count = qr.getModuleCount();
+  const margin = 4;
+  const cell = sizePx / (count + margin * 2);
+  const canvas = document.createElement('canvas');
+  canvas.width = sizePx;
+  canvas.height = sizePx;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, sizePx, sizePx);
+  context.fillStyle = '#000000';
+  for (let row = 0; row < count; row += 1) {
+    for (let col = 0; col < count; col += 1) {
+      if (qr.isDark(row, col)) {
+        context.fillRect((col + margin) * cell, (row + margin) * cell, Math.ceil(cell), Math.ceil(cell));
+      }
+    }
+  }
+  return canvas;
 }
 
 function formatBytes(bytes) {
@@ -683,6 +737,58 @@ const toolBuilders = {
     const holder = el('div');
     holder.append(field('Pilih file PDF', input), field('Kualitas hasil', quality), note, button, status);
     return holder;
+  },
+
+  qr(ws) {
+    const input = el('textarea');
+    input.id = 'qrText';
+    input.rows = 3;
+    input.placeholder = 'Contoh: https://dishubpali.my.id/ atau teks bebas';
+    const size = selectInput('qrSize', [
+      ['512', '512 × 512 px — untuk layar/dokumen'],
+      ['1024', '1024 × 1024 px — untuk cetak kecil'],
+      ['2048', '2048 × 2048 px — untuk cetak besar/poster']
+    ]);
+    size.value = '1024';
+    const note = el('p', 'meta', 'QR Code dibuat langsung di perangkat Anda; isi teks/link tidak dikirim ke server mana pun. Warna hitam-putih standar agar mudah dipindai.');
+    const preview = el('div', 'qr-preview-wrap');
+    preview.hidden = true;
+    const status = el('p', 'status');
+    const makeButton = el('button', 'button primary', 'Buat QR Code');
+    makeButton.type = 'button';
+    const downloadButton = el('button', 'button secondary', 'Unduh PNG');
+    downloadButton.type = 'button';
+    downloadButton.disabled = true;
+    let currentText = '';
+    makeButton.addEventListener('click', () => runTask(makeButton, status, async () => {
+      const text = input.value.trim();
+      if (!text) throw new Error('Isi dulu link atau teks yang akan dijadikan QR Code.');
+      const canvas = await buildQrCanvas(text, 512);
+      canvas.className = 'qr-preview';
+      canvas.setAttribute('role', 'img');
+      canvas.setAttribute('aria-label', 'Pratinjau QR Code');
+      preview.textContent = '';
+      preview.appendChild(canvas);
+      preview.hidden = false;
+      currentText = text;
+      downloadButton.disabled = false;
+      return 'QR Code siap. Periksa pratinjau di atas, lalu unduh PNG-nya. Coba pindai dengan kamera HP untuk memastikan isinya benar.';
+    }));
+    downloadButton.addEventListener('click', () => runTask(downloadButton, status, async () => {
+      if (!currentText) throw new Error('Buat dulu QR Code-nya, lalu unduh.');
+      const sizePx = Number(size.value);
+      const canvas = await buildQrCanvas(currentText, sizePx);
+      downloadBlob(await canvasToBlob(canvas, 'image/png'), 'qr-code-' + sizePx + 'px.png');
+      return 'Selesai. QR Code ' + sizePx + ' × ' + sizePx + ' px diunduh sebagai qr-code-' + sizePx + 'px.png.';
+    }));
+    input.addEventListener('input', () => {
+      if (input.value.trim() !== currentText) downloadButton.disabled = true;
+    });
+    const holder = el('div');
+    const actions = el('div', 'qr-actions');
+    actions.append(makeButton, downloadButton);
+    holder.append(field('Link atau teks', input), field('Ukuran unduhan PNG', size), note, preview, actions, status);
+    return holder;
   }
 };
 
@@ -696,7 +802,7 @@ function openTool(toolId) {
   workspace.hidden = false;
   workspace.textContent = '';
   workspace.appendChild(el('h3', '', tool.title));
-  workspace.appendChild(el('p', 'meta', tool.desc + ' Proses berjalan di perangkat Anda; file tidak diunggah.'));
+  workspace.appendChild(el('p', 'meta', tool.desc + ' Proses berjalan di perangkat Anda; tidak ada yang diunggah ke server.'));
   workspace.appendChild(toolBuilders[toolId](workspace));
   workspace.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -721,5 +827,6 @@ document.addEventListener('DOMContentLoaded', initAlatPdf);
 /* Diekspos untuk pengujian otomatis lokal. */
 window.AlatPdf = {
   parsePageRanges, mergePdfs, extractPages, rotatePages, imagesToPdf,
-  pdfToImages, addPageNumbers, addWatermark, compressPdf, loadVendor, openTool
+  pdfToImages, addPageNumbers, addWatermark, compressPdf, loadVendor, openTool,
+  buildQrCanvas, loadQrVendor
 };

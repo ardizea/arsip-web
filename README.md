@@ -5,10 +5,10 @@ pertama: versi web statis untuk mencari, melihat, dan mengunduh arsip
 Sekretariat Dinas Perhubungan setelah pengguna masuk dan aksesnya disetujui
 admin. Menu kedua adalah Alat PDF tanpa login: gabung, pisah/ambil halaman,
 hapus & urutkan halaman, putar, gambar jadi PDF, PDF jadi gambar, nomor
-halaman, watermark, dan kompres sederhana. Semua proses PDF berjalan lokal
-di browser pengguna (file tidak diunggah ke server) memakai pdf-lib dan
-PDF.js yang ditanam di folder `vendor/`; tidak ada library yang dimuat dari
-CDN/server luar. Menu ketiga adalah Template format surat/dokumen kantor,
+halaman, watermark, kompres sederhana, dan pembuat QR Code. Semua proses
+berjalan lokal di browser pengguna (file dan isi QR tidak diunggah/dikirim
+ke server) memakai pdf-lib, PDF.js, dan qrcode-generator yang ditanam di
+folder `vendor/`; tidak ada library yang dimuat dari CDN/server luar. Menu ketiga adalah Template format surat/dokumen kantor,
 memakai login dan persetujuan admin yang sama persis seperti Arsip (sesi
 backend yang sama). Menu lain ditambah bertahap satu per satu.
 

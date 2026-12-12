@@ -55,8 +55,9 @@ main { padding: 24px 0 40px; }
 .panel { padding: 20px; margin-bottom: 26px; }
 .field { display: grid; gap: 6px; }
 label { font-weight: 650; }
-input, select { width: 100%; min-height: 44px; border: 1px solid #aebfce; border-radius: 9px; background: #fff; color: var(--ink); padding: 9px 11px; font: inherit; }
-input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid #f2b705; outline-offset: 2px; }
+input, select, textarea { width: 100%; min-height: 44px; border: 1px solid #aebfce; border-radius: 9px; background: #fff; color: var(--ink); padding: 9px 11px; font: inherit; }
+textarea { resize: vertical; }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid #f2b705; outline-offset: 2px; }
 .filters { display: grid; grid-template-columns: repeat(3, 1fr) auto; gap: 14px; align-items: end; margin-top: 14px; }
 .button { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; border: 1px solid transparent; border-radius: 9px; padding: 9px 16px; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
 .button.primary { background: var(--blue); color: #fff; }
@@ -138,6 +139,10 @@ input[type="range"] { padding: 0; }
   .pdf-file-row { align-items: start; }
 }
 .pdf-thumb .pdf-file-actions { flex-wrap: wrap; justify-content: center; }
+.qr-preview-wrap { margin: 14px 0 4px; text-align: center; }
+.qr-preview { width: min(280px, 100%); height: auto; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.qr-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.qr-actions .button.secondary { margin-top: 8px; }
 
 /* Template */
 .template-notice { border: 1px solid var(--line); border-radius: 12px; background: var(--soft-blue); color: var(--blue-dark); padding: 12px 16px; font-weight: 650; }
