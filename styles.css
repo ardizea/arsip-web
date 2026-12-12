@@ -29,7 +29,7 @@ h2 { font-size: 1.25rem; }
 .header-divider span { width: 8px; height: 8px; background: #f2b705; transform: rotate(45deg); }
 .eyebrow { margin-bottom: 4px; color: #b9d9f7; font-size: .82rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .subtitle { margin-bottom: 0; color: #d9eafb; }
-.user-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; justify-self: end; max-width: 100%; gap: 10px 16px; margin-top: 14px; }
+.user-bar { display: flex; flex-direction: column; align-items: flex-end; justify-self: end; max-width: 100%; gap: 8px; margin-top: 14px; }
 .user-identity { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 4px 10px; margin-bottom: 0; text-align: right; overflow-wrap: anywhere; }
 .user-identity span:first-child { font-weight: 700; }
 .user-identity span:last-child { color: #e2eef9; font-size: .92rem; }
