@@ -6,7 +6,7 @@ Sekretariat Dinas Perhubungan setelah pengguna masuk dan aksesnya disetujui
 admin. Menu kedua adalah Alat PDF tanpa login: gabung, pisah/ambil halaman,
 hapus & urutkan halaman, putar, gambar jadi PDF, PDF jadi gambar, nomor
 halaman, watermark, kompres sederhana, Word (.docx) ke PDF, PDF ke Word
-(.docx), dan pembuat QR Code. Semua proses
+(.docx), tanda tangan PDF, dan pembuat QR Code. Semua proses
 berjalan lokal di browser pengguna (file dan isi QR tidak diunggah/dikirim
 ke server) memakai pdf-lib, PDF.js, mammoth, dan qrcode-generator yang ditanam di
 folder `vendor/`; tidak ada library yang dimuat dari CDN/server luar.
@@ -15,7 +15,12 @@ menggambar ulang isi .docx ke PDF A4 berteks (bukan render persis Word —
 font standar, header/footer/nomor halaman asli tidak ikut, tabel rumit
 bisa berubah); PDF ke Word hanya mengambil lapisan teks menjadi paragraf
 .docx sederhana (tata letak/tabel/gambar tidak utuh, PDF scan tanpa teks
-tidak menghasilkan apa-apa karena tanpa OCR). Menu ketiga adalah Template format surat/dokumen kantor,
+tidak menghasilkan apa-apa karena tanpa OCR). Tanda tangan PDF menempelkan
+gambar tanda tangan (digambar di kanvas sentuh/mouse atau diunggah PNG/JPG
+dengan latar putih dibuat transparan) pada halaman dan posisi yang dipilih
+di pratinjau; tanda tangan terakhir disimpan di localStorage perangkat itu
+saja dan bisa dihapus. Ini tempelan gambar, bukan tanda tangan elektronik
+tersertifikasi (TTE/PSrE). Menu ketiga adalah Template format surat/dokumen kantor,
 memakai login dan persetujuan admin yang sama persis seperti Arsip (sesi
 backend yang sama). Menu lain ditambah bertahap satu per satu.
 

@@ -5,7 +5,8 @@
    PDF.js, mammoth, dan qrcode-generator ditanam di folder vendor/ dan
    dimuat hanya saat alat dibuka. Isi QR Code juga tidak dikirim ke
    mana pun. Konversi Word<->PDF bersifat sederhana (lihat catatan di
-   masing-masing alat): tata letak asli tidak dijamin persis. */
+   masing-masing alat): tata letak asli tidak dijamin persis. Tanda
+   tangan PDF adalah gambar tempelan, bukan TTE tersertifikasi. */
 
 const PDF_TOOLS = [
   { id: 'gabung', title: 'Gabung PDF', desc: 'Beberapa file PDF menjadi satu.' },
@@ -19,6 +20,7 @@ const PDF_TOOLS = [
   { id: 'kompres', title: 'Kompres PDF', desc: 'Perkecil ukuran file PDF.' },
   { id: 'word-pdf', title: 'Word ke PDF', desc: 'Dokumen Word (.docx) menjadi PDF.' },
   { id: 'pdf-word', title: 'PDF ke Word', desc: 'Teks PDF menjadi dokumen Word (.docx) yang bisa diedit.' },
+  { id: 'tanda-tangan', title: 'Tanda tangan PDF', desc: 'Gambar atau unggah tanda tangan, tempel di halaman PDF.' },
   { id: 'qr', title: 'Pembuat QR Code', desc: 'Link atau teks menjadi QR Code untuk dipindai.' }
 ];
 
@@ -1005,6 +1007,70 @@ async function pdfToWord(bytes, title, onProgress) {
   };
 }
 
+/* ---------- Tanda tangan PDF ----------
+   Gambar tanda tangan (hasil gambar di kanvas atau unggahan) ditempel
+   sebagai gambar PNG transparan di satu halaman. Ini tempelan gambar,
+   BUKAN tanda tangan elektronik tersertifikasi (PSrE/TTE resmi). */
+
+/* Latar putih/terang dibuat transparan dan gambar dipangkas ke isi
+   tinta, supaya tempelan rapi di atas teks. Mengembalikan canvas baru
+   atau null bila tidak ada tinta yang terbaca. */
+function makeSignatureTransparent(sourceCanvas) {
+  const width = sourceCanvas.width;
+  const height = sourceCanvas.height;
+  const context = sourceCanvas.getContext('2d');
+  const image = context.getImageData(0, 0, width, height);
+  const data = image.data;
+  let minX = width; let minY = height; let maxX = -1; let maxY = -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const i = (y * width + x) * 4;
+      const alpha = data[i + 3];
+      if (!alpha) continue;
+      const luminance = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      /* Putih kertas (terang) -> transparan; tinta gelap/berwarna tetap. */
+      const ink = Math.max(0, Math.min(1, (242 - luminance) / 62));
+      data[i + 3] = Math.round(alpha * ink);
+      if (data[i + 3] > 12) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < 0) return null;
+  context.putImageData(image, 0, 0);
+  const pad = 6;
+  minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
+  maxX = Math.min(width - 1, maxX + pad); maxY = Math.min(height - 1, maxY + pad);
+  const out = document.createElement('canvas');
+  out.width = maxX - minX + 1;
+  out.height = maxY - minY + 1;
+  out.getContext('2d').drawImage(sourceCanvas, minX, minY, out.width, out.height, 0, 0, out.width, out.height);
+  return out;
+}
+
+/* position: { pageIndex, xRatio, yTopRatio, widthRatio } — pecahan dari
+   lebar/tinggi halaman, yTopRatio dihitung dari tepi atas (seperti
+   pratinjau di layar). */
+async function signPdf(bytes, signaturePngBytes, position) {
+  await loadVendor();
+  const { PDFDocument } = window.PDFLib;
+  const doc = await loadPdfDocument(bytes);
+  const pageCount = doc.getPageCount();
+  const pageIndex = Math.max(0, Math.min(pageCount - 1, position.pageIndex || 0));
+  const page = doc.getPage(pageIndex);
+  const { width: pageWidth, height: pageHeight } = page.getSize();
+  const embedded = await doc.embedPng(signaturePngBytes);
+  const width = Math.max(24, Math.min(pageWidth, position.widthRatio * pageWidth));
+  const height = width * (embedded.height / embedded.width);
+  const x = Math.max(0, Math.min(pageWidth - width, position.xRatio * pageWidth));
+  const y = Math.max(0, Math.min(pageHeight - height, pageHeight - position.yTopRatio * pageHeight - height));
+  page.drawImage(embedded, { x, y, width, height });
+  return { bytes: await doc.save(), page: pageIndex + 1, pages: pageCount };
+}
+
 /* ---------- Antarmuka ---------- */
 
 function el(tag, className, text) {
@@ -1465,6 +1531,299 @@ const toolBuilders = {
     return holder;
   },
 
+  'tanda-tangan'(ws) {
+    const STORAGE_KEY = 'dishub-tanda-tangan-v1';
+    const note = el('p', 'meta', 'Gambar tanda tangan Anda di kotak putih, atau unggah foto/gambar tanda tangan (PNG/JPG) — ' +
+      'latar putihnya dibuat transparan sebisa mungkin. Lalu pilih halaman, klik atau seret tanda tangan pada pratinjau untuk mengatur posisi, ' +
+      'atur ukurannya, dan unduh PDF hasilnya. Semua proses di perangkat Anda; file tidak diunggah. ' +
+      'Penting: ini tanda tangan gambar tempelan, bukan tanda tangan elektronik tersertifikasi (TTE/PSrE), ' +
+      'jadi tidak punya kekuatan pembuktian seperti TTE resmi.');
+    const status = el('p', 'status');
+    const pdfInput = fileInput('signPdfFile', 'application/pdf,.pdf', false);
+    const pageSelect = selectInput('signPdfPage', [['0', 'Pilih PDF dulu']]);
+    pageSelect.disabled = true;
+
+    /* --- Sumber tanda tangan: kanvas gambar --- */
+    const board = el('canvas', 'sign-board');
+    board.width = 900; board.height = 340;
+    board.setAttribute('aria-label', 'Kotak menggambar tanda tangan');
+    const boardContext = board.getContext('2d');
+    function clearBoard() {
+      boardContext.fillStyle = '#ffffff';
+      boardContext.fillRect(0, 0, board.width, board.height);
+    }
+    clearBoard();
+    let hasDrawing = false;
+    let drawing = false;
+    let lastPoint = null;
+    const inkColor = selectInput('signInkColor', [['#14213d', 'Tinta biru tua'], ['#111111', 'Tinta hitam']]);
+    const inkWidth = el('input');
+    inkWidth.type = 'range'; inkWidth.id = 'signInkWidth';
+    inkWidth.min = '2'; inkWidth.max = '8'; inkWidth.step = '1'; inkWidth.value = '4';
+    function boardPoint(event) {
+      const rect = board.getBoundingClientRect();
+      return {
+        x: (event.clientX - rect.left) * (board.width / rect.width),
+        y: (event.clientY - rect.top) * (board.height / rect.height)
+      };
+    }
+    board.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      board.setPointerCapture(event.pointerId);
+      drawing = true;
+      lastPoint = boardPoint(event);
+    });
+    board.addEventListener('pointermove', (event) => {
+      if (!drawing) return;
+      event.preventDefault();
+      const point = boardPoint(event);
+      boardContext.strokeStyle = inkColor.value;
+      boardContext.lineWidth = Number(inkWidth.value) * 1.6;
+      boardContext.lineCap = 'round';
+      boardContext.lineJoin = 'round';
+      boardContext.beginPath();
+      boardContext.moveTo(lastPoint.x, lastPoint.y);
+      boardContext.lineTo(point.x, point.y);
+      boardContext.stroke();
+      lastPoint = point;
+      hasDrawing = true;
+    });
+    ['pointerup', 'pointercancel'].forEach((type) => board.addEventListener(type, () => { drawing = false; }));
+
+    const useDrawingButton = el('button', 'button secondary', 'Pakai gambar ini');
+    useDrawingButton.type = 'button';
+    const clearDrawingButton = el('button', 'button ghost', 'Ulangi gambar');
+    clearDrawingButton.type = 'button';
+    clearDrawingButton.addEventListener('click', () => { clearBoard(); hasDrawing = false; });
+    const imageInput = fileInput('signImageFile', 'image/png,image/jpeg,.png,.jpg,.jpeg', false);
+
+    /* --- Keadaan tanda tangan terpilih + pratinjau halaman --- */
+    let signatureDataUrl = '';
+    let signatureAspect = 0.35; // tinggi / lebar
+    let pdfFile = null;
+    let pdfBytes = null;
+    let pageAspect = 0.707; // lebar / tinggi halaman (A4)
+    const position = { x: 0.56, y: 0.7, w: 0.34 };
+    const previewWrap = el('div', 'sign-preview-wrap');
+    previewWrap.hidden = true;
+    const previewImage = el('img', 'sign-preview-page');
+    previewImage.alt = 'Pratinjau halaman PDF';
+    const overlay = el('img', 'sign-overlay');
+    overlay.alt = 'Tanda tangan (seret untuk memindah)';
+    overlay.draggable = false;
+    previewWrap.append(previewImage, overlay);
+    const sizeRange = el('input');
+    sizeRange.type = 'range'; sizeRange.id = 'signSize';
+    sizeRange.min = '12'; sizeRange.max = '65'; sizeRange.step = '1'; sizeRange.value = '34';
+    const savedNote = el('p', 'meta');
+    const deleteSavedButton = el('button', 'button ghost small', 'Hapus tanda tangan tersimpan');
+    deleteSavedButton.type = 'button';
+    deleteSavedButton.hidden = true;
+
+    function clampPosition() {
+      position.w = Math.max(0.1, Math.min(0.7, position.w));
+      const heightRatio = position.w * signatureAspect * pageAspect;
+      position.x = Math.max(0, Math.min(1 - position.w, position.x));
+      position.y = Math.max(0, Math.min(Math.max(0, 1 - heightRatio), position.y));
+    }
+    function drawOverlay() {
+      clampPosition();
+      overlay.style.left = (position.x * 100) + '%';
+      overlay.style.top = (position.y * 100) + '%';
+      overlay.style.width = (position.w * 100) + '%';
+      overlay.hidden = !signatureDataUrl;
+    }
+    function setSignature(dataUrl, aspect, message) {
+      signatureDataUrl = dataUrl;
+      signatureAspect = aspect || 0.35;
+      overlay.src = dataUrl;
+      drawOverlay();
+      try {
+        localStorage.setItem(STORAGE_KEY, dataUrl);
+        savedNote.textContent = 'Tanda tangan terakhir tersimpan hanya di perangkat ini (browser ini), supaya tidak perlu menggambar ulang. ' +
+          'Di HP/laptop bersama, hapus setelah selesai.';
+        deleteSavedButton.hidden = false;
+      } catch (error) {
+        savedNote.textContent = 'Tanda tangan tidak bisa disimpan di perangkat ini (penyimpanan browser penuh/diblokir); tetap bisa dipakai sekarang.';
+        deleteSavedButton.hidden = true;
+      }
+      if (message) { status.className = 'status'; status.textContent = message; }
+    }
+    function signatureFromCanvas(canvas, message) {
+      const processed = makeSignatureTransparent(canvas);
+      if (!processed) throw new Error('Tanda tangan tidak terbaca. Gambar lebih tebal/gelap, atau unggah gambar tanda tangan yang jelas di atas latar putih.');
+      setSignature(processed.toDataURL('image/png'), processed.height / processed.width, message);
+    }
+    useDrawingButton.addEventListener('click', () => {
+      try {
+        if (!hasDrawing) throw new Error('Gambar dulu tanda tangan Anda di kotak putih, lalu tekan "Pakai gambar ini".');
+        const copy = document.createElement('canvas');
+        copy.width = board.width; copy.height = board.height;
+        copy.getContext('2d').drawImage(board, 0, 0);
+        signatureFromCanvas(copy, 'Tanda tangan dari gambar siap. Sekarang pilih PDF dan atur posisinya pada pratinjau.');
+      } catch (error) {
+        status.className = 'status error';
+        status.textContent = friendlyError(error);
+      }
+    });
+    imageInput.addEventListener('change', async () => {
+      const [file] = Array.from(imageInput.files || []);
+      if (!file) return;
+      try {
+        const bitmap = await createImageBitmap(file);
+        const scale = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        signatureFromCanvas(canvas, 'Tanda tangan dari unggahan siap, latar putih dibuat transparan. Sekarang pilih PDF dan atur posisinya.');
+      } catch (error) {
+        status.className = 'status error';
+        status.textContent = 'Gambar tanda tangan tidak terbaca. Gunakan PNG/JPG tanda tangan gelap di atas latar putih.';
+      }
+    });
+    deleteSavedButton.addEventListener('click', () => {
+      try { localStorage.removeItem(STORAGE_KEY); } catch (error) { /* abaikan */ }
+      signatureDataUrl = '';
+      overlay.removeAttribute('src');
+      drawOverlay();
+      savedNote.textContent = 'Tanda tangan tersimpan sudah dihapus dari perangkat ini.';
+      deleteSavedButton.hidden = true;
+    });
+
+    /* Tanda tangan tersimpan dari kunjungan sebelumnya. */
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const probe = new Image();
+        probe.onload = () => setSignature(saved, probe.naturalHeight / Math.max(1, probe.naturalWidth),
+          'Tanda tangan tersimpan di perangkat ini dimuat. Gambar/unggah baru bila ingin mengganti.');
+        probe.src = saved;
+      }
+    } catch (error) { /* localStorage tidak tersedia: abaikan */ }
+
+    async function renderPreview() {
+      if (!pdfBytes) return;
+      const doc = await openPdfJs(pdfBytes);
+      const pageNumber = Number(pageSelect.value) + 1;
+      const { canvas, page } = await renderPageToCanvas(doc, pageNumber, 1.4);
+      const viewport = page.getViewport({ scale: 1 });
+      pageAspect = viewport.width / viewport.height;
+      previewImage.src = canvas.toDataURL('image/jpeg', 0.88);
+      previewWrap.hidden = false;
+      drawOverlay();
+    }
+    pdfInput.addEventListener('change', async () => {
+      const [file] = Array.from(pdfInput.files || []);
+      if (!file) return;
+      pdfFile = file;
+      warnLargeFiles([file], status);
+      status.className = 'status';
+      status.textContent = 'Memuat PDF…';
+      try {
+        pdfBytes = await readFileBytes(file);
+        const doc = await openPdfJs(pdfBytes);
+        pageSelect.textContent = '';
+        for (let i = 0; i < doc.numPages; i += 1) {
+          const option = el('option', '', 'Halaman ' + (i + 1) + ' dari ' + doc.numPages);
+          option.value = String(i);
+          pageSelect.appendChild(option);
+        }
+        pageSelect.value = String(doc.numPages - 1); // tanda tangan biasanya di halaman terakhir
+        pageSelect.disabled = false;
+        await renderPreview();
+        status.textContent = 'PDF dimuat (' + doc.numPages + ' halaman). Klik pratinjau untuk menaruh tanda tangan, atau seret tanda tangannya.';
+      } catch (error) {
+        pdfBytes = null;
+        previewWrap.hidden = true;
+        status.className = 'status error';
+        status.textContent = friendlyError(error);
+      }
+    });
+    pageSelect.addEventListener('change', () => {
+      renderPreview().catch((error) => {
+        status.className = 'status error';
+        status.textContent = friendlyError(error);
+      });
+    });
+    sizeRange.addEventListener('input', () => {
+      position.w = Number(sizeRange.value) / 100;
+      drawOverlay();
+    });
+
+    /* Klik pratinjau: pindah ke titik klik. Seret overlay: geser. */
+    let dragOffset = null;
+    function previewPoint(event) {
+      const rect = previewWrap.getBoundingClientRect();
+      return {
+        x: (event.clientX - rect.left) / rect.width,
+        y: (event.clientY - rect.top) / rect.height
+      };
+    }
+    previewWrap.addEventListener('pointerdown', (event) => {
+      if (!signatureDataUrl) return;
+      event.preventDefault();
+      previewWrap.setPointerCapture(event.pointerId);
+      const point = previewPoint(event);
+      if (event.target === overlay) {
+        dragOffset = { x: point.x - position.x, y: point.y - position.y };
+      } else {
+        const heightRatio = position.w * signatureAspect * pageAspect;
+        position.x = point.x - position.w / 2;
+        position.y = point.y - heightRatio / 2;
+        dragOffset = { x: position.w / 2, y: heightRatio / 2 };
+        drawOverlay();
+      }
+    });
+    previewWrap.addEventListener('pointermove', (event) => {
+      if (!dragOffset) return;
+      event.preventDefault();
+      const point = previewPoint(event);
+      position.x = point.x - dragOffset.x;
+      position.y = point.y - dragOffset.y;
+      drawOverlay();
+    });
+    ['pointerup', 'pointercancel'].forEach((type) => previewWrap.addEventListener(type, () => { dragOffset = null; }));
+
+    const button = el('button', 'button primary', 'Tempel tanda tangan & unduh');
+    button.type = 'button';
+    button.addEventListener('click', () => runTask(button, status, async () => {
+      if (!pdfFile || !pdfBytes) throw new Error('Pilih dulu file PDF yang akan ditandatangani.');
+      if (!signatureDataUrl) throw new Error('Buat dulu tanda tangannya: gambar di kotak putih lalu "Pakai gambar ini", atau unggah gambar tanda tangan.');
+      const pngBytes = new Uint8Array(await (await fetch(signatureDataUrl)).arrayBuffer());
+      const result = await signPdf(pdfBytes, pngBytes, {
+        pageIndex: Number(pageSelect.value),
+        xRatio: position.x, yTopRatio: position.y, widthRatio: position.w
+      });
+      const name = baseName(pdfFile.name) + '-ditandatangani.pdf';
+      downloadPdf(result.bytes, name);
+      return 'Selesai. Tanda tangan ditempel di halaman ' + result.page + ' dari ' + result.pages +
+        ', disimpan sebagai ' + name + ' (' + formatBytes(result.bytes.length) + '). Periksa posisinya sebelum dikirim.';
+    }));
+
+    const drawActions = el('div', 'sign-actions');
+    drawActions.append(useDrawingButton, clearDrawingButton);
+    const holder = el('div');
+    holder.append(
+      note,
+      field('1. Gambar tanda tangan (sentuh/mouse)', board),
+      field('Warna tinta', inkColor),
+      field('Ketebalan garis (geser: kanan lebih tebal)', inkWidth),
+      drawActions,
+      field('Atau unggah gambar tanda tangan (PNG/JPG)', imageInput),
+      savedNote, deleteSavedButton,
+      field('2. Pilih file PDF', pdfInput),
+      field('Halaman yang ditandatangani', pageSelect),
+      previewWrap,
+      field('Ukuran tanda tangan (geser: kanan lebih besar)', sizeRange),
+      button, status
+    );
+    return holder;
+  },
+
   qr(ws) {
     const input = el('textarea');
     input.id = 'qrText';
@@ -1554,6 +1913,6 @@ document.addEventListener('DOMContentLoaded', initAlatPdf);
 window.AlatPdf = {
   parsePageRanges, mergePdfs, extractPages, rotatePages, imagesToPdf,
   pdfToImages, addPageNumbers, addWatermark, compressPdf, loadVendor, openTool,
-  wordToPdf, pdfToWord, loadMammothVendor,
+  wordToPdf, pdfToWord, loadMammothVendor, signPdf, makeSignatureTransparent,
   buildQrCanvas, loadQrVendor
 };

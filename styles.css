@@ -176,6 +176,13 @@ input[type="range"] { padding: 0; }
 .qr-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .qr-actions .button.secondary { margin-top: 8px; }
 
+/* Tanda tangan PDF */
+.sign-board { display: block; width: 100%; height: 180px; border: 1px dashed var(--input-line); border-radius: 12px; background: #fff; touch-action: none; cursor: crosshair; }
+.sign-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 4px 0 10px; }
+.sign-preview-wrap { position: relative; width: min(560px, 100%); margin: 14px auto; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; touch-action: none; }
+.sign-preview-page { display: block; width: 100%; height: auto; }
+.sign-overlay { position: absolute; height: auto; border: 1.5px dashed var(--blue); border-radius: 4px; cursor: move; touch-action: none; user-select: none; -webkit-user-select: none; }
+
 /* Template */
 .template-notice { border: 1px solid var(--line); border-radius: 12px; background: var(--soft-blue); color: var(--heading); padding: 12px 16px; font-weight: 650; }
 .template-search { max-width: 560px; margin: 16px 0 4px; }
