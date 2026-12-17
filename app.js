@@ -1434,6 +1434,10 @@ async function downloadDriveFile(fileId, fallbackName) {
   maybeRotateSession(data);
   const mimeType = safeMimeType(data.mimeType);
   const blob = base64ToBlob(data.base64, mimeType);
+  const declaredSize = Number(data.size);
+  if (Number.isFinite(declaredSize) && declaredSize >= 0 && declaredSize !== blob.size) {
+    throw new BackendError('Ukuran file yang diterima tidak cocok dengan data backend. Coba unduh lagi.', 'invalid_response');
+  }
   const name = safeFileName(data.name, { judul: fallbackName });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
