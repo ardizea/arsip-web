@@ -8,3 +8,6 @@ CDN/server luar. Dimuat hanya saat menu Alat PDF dipakai.
   (Apache License 2.0), https://github.com/mozilla/pdf.js
 - `qrcode.js` — qrcode-generator 1.4.4 (MIT License),
   https://github.com/kazuhikoarase/qrcode-generator
+- `mammoth.browser.min.js` — mammoth 1.11.0 (BSD 2-Clause License),
+  https://github.com/mwilliamson/mammoth.js — dimuat hanya saat alat
+  Word ke PDF dibuka.

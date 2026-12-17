@@ -2,8 +2,10 @@
 
 /* Alat PDF: semua proses berjalan lokal di browser pengguna.
    File tidak pernah diunggah ke server mana pun. Library pdf-lib,
-   PDF.js, dan qrcode-generator ditanam di folder vendor/ dan dimuat
-   hanya saat alat dibuka. Isi QR Code juga tidak dikirim ke mana pun. */
+   PDF.js, mammoth, dan qrcode-generator ditanam di folder vendor/ dan
+   dimuat hanya saat alat dibuka. Isi QR Code juga tidak dikirim ke
+   mana pun. Konversi Word<->PDF bersifat sederhana (lihat catatan di
+   masing-masing alat): tata letak asli tidak dijamin persis. */
 
 const PDF_TOOLS = [
   { id: 'gabung', title: 'Gabung PDF', desc: 'Beberapa file PDF menjadi satu.' },
@@ -15,6 +17,8 @@ const PDF_TOOLS = [
   { id: 'nomor', title: 'Nomor halaman', desc: 'Tambahkan nomor di tiap halaman.' },
   { id: 'watermark', title: 'Watermark teks', desc: 'Teks miring transparan di tiap halaman.' },
   { id: 'kompres', title: 'Kompres PDF', desc: 'Perkecil ukuran file PDF.' },
+  { id: 'word-pdf', title: 'Word ke PDF', desc: 'Dokumen Word (.docx) menjadi PDF.' },
+  { id: 'pdf-word', title: 'PDF ke Word', desc: 'Teks PDF menjadi dokumen Word (.docx) yang bisa diedit.' },
   { id: 'qr', title: 'Pembuat QR Code', desc: 'Link atau teks menjadi QR Code untuk dipindai.' }
 ];
 
@@ -41,6 +45,18 @@ function loadVendor() {
     vendorPromise.catch(() => { vendorPromise = null; });
   }
   return vendorPromise;
+}
+
+let mammothVendorPromise = null;
+
+function loadMammothVendor() {
+  if (!mammothVendorPromise) {
+    mammothVendorPromise = (async () => {
+      if (!window.mammoth) await loadScript('vendor/mammoth.browser.min.js');
+    })();
+    mammothVendorPromise.catch(() => { mammothVendorPromise = null; });
+  }
+  return mammothVendorPromise;
 }
 
 let qrVendorPromise = null;
@@ -328,6 +344,665 @@ async function compressPdf(bytes, dpi, quality, onProgress) {
     if (onProgress) onProgress(pageNumber, source.numPages);
   }
   return out.save();
+}
+
+/* ---------- Word (.docx) ke PDF ----------
+   mammoth membaca .docx menjadi HTML semantik, lalu isi digambar ulang
+   ke PDF A4 dengan pdf-lib (teks tetap bisa diseleksi). Ini BUKAN
+   render persis Word: font diganti font standar, perataan/header/
+   footer/nomor halaman asli dan tabel rumit bisa berubah. */
+
+function sanitizePdfText(text) {
+  return String(text || '')
+    .replace(/[\u2018\u2019\u201a\u201b]/g, "'")
+    .replace(/[\u201c\u201d\u201e]/g, '"')
+    .replace(/[\u2013\u2014\u2015]/g, '-')
+    .replace(/\u2026/g, '...')
+    .replace(/\u00a0/g, ' ')
+    .replace(/\u2022/g, '\u2022')
+    .replace(/[\u2190-\u21ff]/g, '->')
+    .replace(/[^\x09\x0a\x20-\x7e\xa1-\xff\u2022]/g, '');
+}
+
+function collectRuns(node, style, runs) {
+  node.childNodes.forEach((child) => {
+    if (child.nodeType === 3) {
+      const text = sanitizePdfText(child.textContent);
+      if (text) runs.push({ text, bold: style.bold, italic: style.italic, underline: style.underline });
+      return;
+    }
+    if (child.nodeType !== 1) return;
+    const tag = child.tagName.toLowerCase();
+    if (tag === 'br') { runs.push({ text: '\n', bold: false, italic: false, underline: false }); return; }
+    if (tag === 'img') return;
+    const next = {
+      bold: style.bold || tag === 'strong' || tag === 'b',
+      italic: style.italic || tag === 'em' || tag === 'i',
+      underline: style.underline || tag === 'u'
+    };
+    const before = runs.length;
+    collectRuns(child, next, runs);
+    if (tag === 'a' && runs.length === before && child.getAttribute('href')) {
+      runs.push({ text: sanitizePdfText(child.getAttribute('href')), bold: next.bold, italic: next.italic, underline: true });
+    }
+  });
+  return runs;
+}
+
+function runsFromNode(node, baseStyle) {
+  return collectRuns(node, baseStyle || { bold: false, italic: false, underline: false }, []);
+}
+
+async function wordToPdf(bytes, title) {
+  if (bytes.length > 4 && bytes[0] === 0xd0 && bytes[1] === 0xcf) {
+    throw new Error('File ini Word format lama (.doc). Buka di Word lalu simpan sebagai .docx, kemudian coba lagi.');
+  }
+  if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) {
+    throw new Error('File ini tidak terbaca sebagai dokumen Word (.docx). Pastikan file tidak rusak dan bukan .doc/PDF yang diganti nama.');
+  }
+  await loadVendor();
+  await loadMammothVendor();
+  let result;
+  try {
+    result = await window.mammoth.convertToHtml({ arrayBuffer: bytes.slice().buffer });
+  } catch (error) {
+    throw new Error('Dokumen Word ini tidak bisa dibaca. Pastikan formatnya .docx dan tidak berpassword/rusak.');
+  }
+  const parsed = new DOMParser().parseFromString(result.value || '', 'text/html');
+  const { PDFDocument, StandardFonts, rgb } = window.PDFLib;
+  const doc = await PDFDocument.create();
+  if (title) doc.setTitle(title);
+  const fonts = {
+    normal: await doc.embedFont(StandardFonts.TimesRoman),
+    bold: await doc.embedFont(StandardFonts.TimesRomanBold),
+    italic: await doc.embedFont(StandardFonts.TimesRomanItalic),
+    boldItalic: await doc.embedFont(StandardFonts.TimesRomanBoldItalic),
+    heading: await doc.embedFont(StandardFonts.HelveticaBold),
+    mono: await doc.embedFont(StandardFonts.Courier)
+  };
+  const PAGE_W = 595.28; // A4
+  const PAGE_H = 841.89;
+  const MARGIN = 56;
+  const CONTENT_W = PAGE_W - MARGIN * 2;
+  let page = doc.addPage([PAGE_W, PAGE_H]);
+  let y = PAGE_H - MARGIN;
+  let skippedImages = 0;
+  let drewAnything = false;
+
+  function newPage() {
+    page = doc.addPage([PAGE_W, PAGE_H]);
+    y = PAGE_H - MARGIN;
+  }
+  function ensureSpace(height) {
+    if (y - height < MARGIN) newPage();
+  }
+  function fontFor(run, heading, mono) {
+    if (mono) return fonts.mono;
+    if (heading) return fonts.heading;
+    if (run.bold && run.italic) return fonts.boldItalic;
+    if (run.bold) return fonts.bold;
+    if (run.italic) return fonts.italic;
+    return fonts.normal;
+  }
+
+  /* Pecah runs menjadi baris-baris token kata yang muat maxWidth. */
+  function wrapRuns(runs, size, maxWidth, heading, mono) {
+    const tokens = [];
+    runs.forEach((run) => {
+      String(run.text).split(/(\s+)/).forEach((part) => {
+        if (!part) return;
+        if (part === '\n') { tokens.push({ newline: true }); return; }
+        if (/^\s+$/.test(part)) { tokens.push({ space: true, run }); return; }
+        const font = fontFor(run, heading, mono);
+        let word = part;
+        // Kata lebih panjang dari lebar baris: potong paksa.
+        while (font.widthOfTextAtSize(word, size) > maxWidth && word.length > 1) {
+          let cut = word.length - 1;
+          while (cut > 1 && font.widthOfTextAtSize(word.slice(0, cut), size) > maxWidth) cut -= 1;
+          tokens.push({ text: word.slice(0, cut), run, font });
+          tokens.push({ newline: true });
+          word = word.slice(cut);
+        }
+        tokens.push({ text: word, run, font });
+      });
+    });
+    const spaceWidth = (run) => fontFor(run, heading, mono).widthOfTextAtSize(' ', size);
+    const lines = [];
+    let line = [];
+    let lineWidth = 0;
+    let pendingSpace = null;
+    function flush() {
+      if (line.length) lines.push({ tokens: line, width: lineWidth });
+      line = []; lineWidth = 0; pendingSpace = null;
+    }
+    tokens.forEach((token) => {
+      if (token.newline) { flush(); return; }
+      if (token.space) { if (line.length) pendingSpace = token.run; return; }
+      const wordWidth = token.font.widthOfTextAtSize(token.text, size);
+      const gap = line.length && pendingSpace ? spaceWidth(pendingSpace) : 0;
+      if (line.length && lineWidth + gap + wordWidth > maxWidth) {
+        flush();
+        line = [{ ...token, gapBefore: 0 }];
+        lineWidth = wordWidth;
+      } else {
+        line.push({ ...token, gapBefore: gap });
+        lineWidth += gap + wordWidth;
+      }
+      pendingSpace = null;
+    });
+    flush();
+    return lines;
+  }
+
+  function drawWrapped(runs, options) {
+    const size = options.size || 11.5;
+    const lineHeight = size * 1.45;
+    const indent = options.indent || 0;
+    const maxWidth = CONTENT_W - indent - (options.marker ? 18 : 0);
+    const lines = wrapRuns(runs, size, maxWidth, options.heading, options.mono);
+    if (!lines.length) {
+      y -= (options.spaceAfter !== undefined ? options.spaceAfter : 6);
+      return;
+    }
+    lines.forEach((line, index) => {
+      ensureSpace(lineHeight);
+      let x = MARGIN + indent;
+      if (index === 0 && options.marker) {
+        page.drawText(sanitizePdfText(options.marker), {
+          x, y: y - size, size, font: fonts.normal, color: rgb(0, 0, 0)
+        });
+      }
+      x += options.marker ? 18 : 0;
+      const isLast = index === lines.length - 1;
+      let extraGap = 0;
+      if (options.align === 'center') x += Math.max(0, (maxWidth - line.width) / 2);
+      if (options.align === 'justify' && !isLast && line.tokens.length > 1) {
+        extraGap = Math.max(0, (maxWidth - line.width) / (line.tokens.length - 1));
+      }
+      line.tokens.forEach((token, tokenIndex) => {
+        if (tokenIndex > 0) x += token.gapBefore + extraGap;
+        page.drawText(token.text, {
+          x, y: y - size, size, font: token.font, color: rgb(0, 0, 0)
+        });
+        const wordWidth = token.font.widthOfTextAtSize(token.text, size);
+        if (token.run.underline) {
+          page.drawLine({
+            start: { x, y: y - size - 2 }, end: { x: x + wordWidth, y: y - size - 2 },
+            thickness: 0.6, color: rgb(0, 0, 0)
+          });
+        }
+        x += wordWidth;
+      });
+      y -= lineHeight;
+      drewAnything = true;
+    });
+    y -= (options.spaceAfter !== undefined ? options.spaceAfter : 6);
+  }
+
+  async function drawImage(img) {
+    const src = img.getAttribute('src') || '';
+    const match = src.match(/^data:image\/(png|jpe?g);base64,(.+)$/i);
+    if (!match) { skippedImages += 1; return; }
+    try {
+      const binary = atob(match[2]);
+      const data = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) data[i] = binary.charCodeAt(i);
+      const embedded = /png/i.test(match[1]) ? await doc.embedPng(data) : await doc.embedJpg(data);
+      const scale = Math.min(CONTENT_W / embedded.width, (PAGE_H - MARGIN * 2) / embedded.height, 1);
+      const width = embedded.width * scale;
+      const height = embedded.height * scale;
+      ensureSpace(height + 8);
+      page.drawImage(embedded, { x: MARGIN + (CONTENT_W - width) / 2, y: y - height, width, height });
+      y -= height + 8;
+      drewAnything = true;
+    } catch (error) {
+      skippedImages += 1;
+    }
+  }
+
+  async function drawTable(table) {
+    const rows = Array.from(table.querySelectorAll(':scope > tbody > tr, :scope > thead > tr, :scope > tr'));
+    if (!rows.length) return;
+    const cellData = rows.map((row) => Array.from(row.children)
+      .filter((cell) => /^(td|th)$/i.test(cell.tagName))
+      .map((cell) => ({
+        header: cell.tagName.toLowerCase() === 'th',
+        runs: runsFromNode(cell)
+      })));
+    const colCount = Math.max(...cellData.map((row) => row.length));
+    if (!colCount) return;
+    const weights = Array.from({ length: colCount }, (_, col) => {
+      const longest = Math.max(...cellData.map((row) => {
+        const cell = row[col];
+        return cell ? cell.runs.reduce((sum, run) => sum + run.text.length, 0) : 0;
+      }), 4);
+      return Math.sqrt(longest);
+    });
+    const totalWeight = weights.reduce((a, b) => a + b, 0);
+    const colWidths = weights.map((w) => Math.max(44, (w / totalWeight) * CONTENT_W));
+    const scaleWidths = CONTENT_W / colWidths.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < colWidths.length; i += 1) colWidths[i] *= scaleWidths;
+    const size = 10;
+    const lineHeight = size * 1.35;
+    const pad = 4;
+    for (const row of cellData) {
+      const wrapped = row.map((cell, col) => wrapRuns(
+        cell.runs.map((run) => (cell.header ? { ...run, bold: true } : run)),
+        size, colWidths[col] - pad * 2, false, false
+      ));
+      const rowHeight = Math.max(...wrapped.map((lines) => lines.length), 1) * lineHeight + pad * 2;
+      if (rowHeight > PAGE_H - MARGIN * 2) {
+        // Sel sangat panjang: tampilkan bertumpuk agar tidak hilang.
+        for (const cell of row) drawWrapped(cell.runs, { size: 10.5, align: 'left', spaceAfter: 4 });
+        continue;
+      }
+      ensureSpace(rowHeight + 4);
+      const top = y;
+      let x = MARGIN;
+      row.forEach((cell, col) => {
+        page.drawRectangle({
+          x, y: top - rowHeight, width: colWidths[col], height: rowHeight,
+          borderColor: rgb(0.55, 0.55, 0.55), borderWidth: 0.6,
+          color: cell.header ? rgb(0.93, 0.95, 0.98) : undefined
+        });
+        let cellY = top - pad;
+        wrapped[col].forEach((line) => {
+          let lineX = x + pad;
+          line.tokens.forEach((token, tokenIndex) => {
+            if (tokenIndex > 0) lineX += token.gapBefore;
+            page.drawText(token.text, { x: lineX, y: cellY - size, size, font: token.font, color: rgb(0, 0, 0) });
+            lineX += token.font.widthOfTextAtSize(token.text, size);
+          });
+          cellY -= lineHeight;
+        });
+        x += colWidths[col];
+      });
+      y = top - rowHeight;
+      drewAnything = true;
+    }
+    y -= 8;
+  }
+
+  async function renderList(list, depth) {
+    const ordered = list.tagName.toLowerCase() === 'ol';
+    let number = 1;
+    for (const item of Array.from(list.children)) {
+      if (item.tagName.toLowerCase() !== 'li') continue;
+      const marker = ordered ? number + '.' : '\u2022';
+      number += 1;
+      const blocks = Array.from(item.children).filter((child) => child.nodeType === 1);
+      const hasBlock = blocks.some((child) => /^(p|ul|ol|table|div|h[1-6])$/i.test(child.tagName));
+      if (!hasBlock) {
+        drawWrapped(runsFromNode(item), { size: 11.5, indent: depth * 18, marker, align: 'left', spaceAfter: 3 });
+      } else {
+        let markerUsed = false;
+        for (const child of blocks) {
+          const tag = child.tagName.toLowerCase();
+          if (tag === 'ul' || tag === 'ol') {
+            await renderList(child, depth + 1);
+          } else if (tag === 'p' || /^h[1-6]$/.test(tag)) {
+            drawWrapped(runsFromNode(child), {
+              size: 11.5, indent: depth * 18, marker: markerUsed ? null : marker,
+              align: 'left', spaceAfter: 3
+            });
+            markerUsed = true;
+          } else {
+            await renderBlocks(child, depth);
+          }
+        }
+        if (!markerUsed) {
+          const ownRuns = runsFromNode(item);
+          if (ownRuns.length) drawWrapped(ownRuns, { size: 11.5, indent: depth * 18, marker, align: 'left', spaceAfter: 3 });
+        }
+      }
+    }
+    y -= 4;
+  }
+
+  async function renderBlocks(node, depth) {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 3) {
+        const text = sanitizePdfText(child.textContent).trim();
+        if (text) drawWrapped([{ text, bold: false, italic: false, underline: false }], { align: 'justify' });
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      const tag = child.tagName.toLowerCase();
+      if (/^h[1-6]$/.test(tag)) {
+        const sizes = { h1: 18, h2: 15.5, h3: 13.5, h4: 12, h5: 11.5, h6: 11 };
+        y -= 6;
+        drawWrapped(runsFromNode(child, { bold: true, italic: false, underline: false }), {
+          size: sizes[tag], heading: true, align: tag === 'h1' ? 'center' : 'left', spaceAfter: 6
+        });
+      } else if (tag === 'p') {
+        const images = child.querySelectorAll('img');
+        const runs = runsFromNode(child);
+        if (runs.some((run) => run.text.trim())) drawWrapped(runs, { align: 'justify' });
+        for (const img of Array.from(images)) await drawImage(img);
+        if (!runs.length && !images.length) y -= 6;
+      } else if (tag === 'ul' || tag === 'ol') {
+        await renderList(child, depth || 0);
+      } else if (tag === 'table') {
+        await drawTable(child);
+      } else if (tag === 'blockquote') {
+        const runs = runsFromNode(child, { bold: false, italic: true, underline: false });
+        if (runs.length) drawWrapped(runs, { indent: 24, align: 'left' });
+      } else if (tag === 'hr') {
+        ensureSpace(14);
+        page.drawLine({
+          start: { x: MARGIN, y: y - 6 }, end: { x: PAGE_W - MARGIN, y: y - 6 },
+          thickness: 0.7, color: rgb(0.5, 0.5, 0.5)
+        });
+        y -= 14;
+      } else if (tag === 'img') {
+        await drawImage(child);
+      } else if (tag === 'pre') {
+        drawWrapped([{ text: sanitizePdfText(child.textContent), bold: false, italic: false, underline: false }],
+          { size: 9.5, mono: true, align: 'left' });
+      } else if (tag === 'a' && child.getAttribute('href') && !child.textContent.trim()) {
+        drawWrapped([{ text: sanitizePdfText(child.getAttribute('href')), bold: false, italic: false, underline: true }],
+          { align: 'left' });
+      } else {
+        await renderBlocks(child, depth || 0);
+      }
+    }
+  }
+
+  await renderBlocks(parsed.body, 0);
+  if (!drewAnything) {
+    throw new Error('Dokumen Word ini tampak kosong, tidak ada isi yang bisa dijadikan PDF.');
+  }
+  return {
+    bytes: await doc.save(),
+    pages: doc.getPageCount(),
+    skippedImages,
+    warnings: (result.messages || []).length
+  };
+}
+
+/* ---------- PDF ke Word (.docx) ----------
+   Teks diekstrak per halaman dengan PDF.js lalu disusun menjadi
+   paragraf .docx sederhana. Tata letak, tabel, kolom, dan gambar
+   TIDAK dipertahankan; PDF hasil scan tanpa lapisan teks tidak
+   menghasilkan teks (alat ini tanpa OCR). */
+
+function escapeXml(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&apos;')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '');
+}
+
+const CRC_TABLE = (() => {
+  const table = new Int32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c;
+  }
+  return table;
+})();
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) {
+    crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/* ZIP tanpa kompresi (stored) — cukup untuk .docx hasil ekstrak teks. */
+function buildZipStored(files) {
+  const encoder = new TextEncoder();
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  files.forEach((file) => {
+    const name = encoder.encode(file.name);
+    const data = typeof file.data === 'string' ? encoder.encode(file.data) : file.data;
+    const crc = crc32(data);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint16(6, 0x0800, true); // nama UTF-8
+    local.setUint16(8, 0, true); // stored
+    local.setUint32(14, crc, true);
+    local.setUint32(18, data.length, true);
+    local.setUint32(22, data.length, true);
+    local.setUint16(26, name.length, true);
+    chunks.push(new Uint8Array(local.buffer), name, data);
+    const entry = new DataView(new ArrayBuffer(46));
+    entry.setUint32(0, 0x02014b50, true);
+    entry.setUint16(4, 20, true);
+    entry.setUint16(6, 20, true);
+    entry.setUint16(8, 0x0800, true);
+    entry.setUint32(16, crc, true);
+    entry.setUint32(20, data.length, true);
+    entry.setUint32(24, data.length, true);
+    entry.setUint16(28, name.length, true);
+    entry.setUint32(42, offset, true);
+    central.push(new Uint8Array(entry.buffer), name);
+    offset += 30 + name.length + data.length;
+  });
+  const centralSize = central.reduce((sum, chunk) => sum + chunk.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, centralSize, true);
+  end.setUint32(16, offset, true);
+  const all = [...chunks, ...central, new Uint8Array(end.buffer)];
+  const out = new Uint8Array(all.reduce((sum, chunk) => sum + chunk.length, 0));
+  let position = 0;
+  all.forEach((chunk) => { out.set(chunk, position); position += chunk.length; });
+  return out;
+}
+
+function buildDocx(paragraphs, title) {
+  const body = paragraphs.map((para) => {
+    const props = [];
+    if (para.style) props.push('<w:pStyle w:val="' + para.style + '"/>');
+    if (para.align) props.push('<w:jc w:val="' + para.align + '"/>');
+    if (para.pageBreakBefore) props.push('<w:pageBreakBefore/>');
+    const runs = para.runs.map((run) => {
+      const runProps = [];
+      if (run.bold) runProps.push('<w:b/>');
+      if (run.italic) runProps.push('<w:i/>');
+      if (run.size) runProps.push('<w:sz w:val="' + Math.round(run.size * 2) + '"/>');
+      return '<w:r>' + (runProps.length ? '<w:rPr>' + runProps.join('') + '</w:rPr>' : '') +
+        '<w:t xml:space="preserve">' + escapeXml(run.text) + '</w:t></w:r>';
+    }).join('');
+    return '<w:p>' + (props.length ? '<w:pPr>' + props.join('') + '</w:pPr>' : '') + runs + '</w:p>';
+  }).join('');
+  const documentXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+    body +
+    '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>' +
+    '<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr>' +
+    '</w:body></w:document>';
+  const stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>' +
+    '<w:pPr><w:spacing w:after="120" w:line="360" w:lineRule="auto"/></w:pPr>' +
+    '<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr></w:style>' +
+    ['Heading1', 'Heading2', 'Heading3'].map((name, index) => {
+      const sizes = [32, 28, 24];
+      return '<w:style w:type="paragraph" w:styleId="' + name + '"><w:name w:val="heading ' + (index + 1) + '"/>' +
+        '<w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="120"/></w:pPr>' +
+        '<w:rPr><w:b/><w:sz w:val="' + sizes[index] + '"/></w:rPr></w:style>';
+    }).join('') +
+    '</w:styles>';
+  const contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+    '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' +
+    '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' +
+    '</Types>';
+  const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' +
+    '</Relationships>';
+  const documentRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    '</Relationships>';
+  const core = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" ' +
+    'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>' + escapeXml(title || '') + '</dc:title></cp:coreProperties>';
+  return buildZipStored([
+    { name: '[Content_Types].xml', data: contentTypes },
+    { name: '_rels/.rels', data: rels },
+    { name: 'word/document.xml', data: documentXml },
+    { name: 'word/styles.xml', data: stylesXml },
+    { name: 'word/_rels/document.xml.rels', data: documentRels },
+    { name: 'docProps/core.xml', data: core }
+  ]);
+}
+
+/* Kelompokkan item teks PDF.js menjadi baris-baris per halaman. */
+function pdfLinesFromItems(items, pageWidth) {
+  const lines = [];
+  items.forEach((item) => {
+    if (!item.str || !item.str.trim()) return;
+    const x = item.transform[4];
+    const y = item.transform[5];
+    const size = Math.hypot(item.transform[2], item.transform[3]) || item.height || 11;
+    let line = lines.find((candidate) => Math.abs(candidate.y - y) <= Math.max(2, size * 0.35));
+    if (!line) {
+      line = { y, items: [], size: 0, pageWidth };
+      lines.push(line);
+    }
+    line.items.push({ text: item.str, x, width: item.width || 0, size, fontName: item.fontName || '' });
+    line.size = Math.max(line.size, size);
+  });
+  lines.sort((a, b) => b.y - a.y);
+  return lines.map((line) => {
+    line.items.sort((a, b) => a.x - b.x);
+    const runs = [];
+    let cursorX = null;
+    line.items.forEach((item) => {
+      const bold = /bold|black|heavy/i.test(item.fontName);
+      const italic = /italic|oblique/i.test(item.fontName);
+      let text = item.text;
+      if (cursorX !== null) {
+        const gap = item.x - cursorX;
+        const prev = runs[runs.length - 1];
+        if (gap > item.size * 0.22 && prev && !/\s$/.test(prev.text) && !/^\s/.test(text)) {
+          text = ' ' + text;
+        }
+      }
+      const last = runs[runs.length - 1];
+      if (last && last.bold === bold && last.italic === italic) last.text += text;
+      else runs.push({ text, bold, italic });
+      cursorX = item.x + item.width;
+    });
+    const text = runs.map((run) => run.text).join('').trim();
+    const x = line.items.length ? line.items[0].x : 0;
+    const right = line.items.length
+      ? Math.max(...line.items.map((item) => item.x + item.width)) : pageWidth;
+    return { y: line.y, size: line.size, runs, text, x, right, pageWidth };
+  }).filter((line) => line.text);
+}
+
+async function pdfToWord(bytes, title, onProgress) {
+  const doc = await openPdfJs(bytes);
+  const pageLines = [];
+  let totalChars = 0;
+  for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber += 1) {
+    const page = await doc.getPage(pageNumber);
+    const viewport = page.getViewport({ scale: 1 });
+    const content = await page.getTextContent();
+    const lines = pdfLinesFromItems(content.items, viewport.width);
+    pageLines.push(lines);
+    totalChars += lines.reduce((sum, line) => sum + line.text.length, 0);
+    if (onProgress) onProgress(pageNumber, doc.numPages);
+  }
+  if (totalChars < 20) {
+    throw new Error('PDF ini tidak punya lapisan teks yang bisa diambil (kemungkinan hasil scan/gambar). ' +
+      'Alat ini tanpa OCR, jadi tidak ada teks yang bisa dijadikan Word. Coba PDF yang teksnya bisa diseleksi.');
+  }
+  // Ukuran huruf isi: median berbobot jumlah karakter.
+  const sizeWeights = [];
+  pageLines.flat().forEach((line) => sizeWeights.push([line.size, line.text.length]));
+  sizeWeights.sort((a, b) => a[0] - b[0]);
+  let bodySize = 11;
+  let accumulated = 0;
+  for (const [size, weight] of sizeWeights) {
+    accumulated += weight;
+    if (accumulated >= totalChars / 2) { bodySize = size; break; }
+  }
+
+  const paragraphs = [];
+  pageLines.forEach((lines, pageIndex) => {
+    let current = null;
+    function flush() {
+      if (current && current.runs.some((run) => run.text.trim())) paragraphs.push(current);
+      current = null;
+    }
+    lines.forEach((line, index) => {
+      const isHeading = line.size >= bodySize + 5 ? 'Heading1'
+        : line.size >= bodySize + 2 ? 'Heading2'
+        : (line.size >= bodySize + 0.9 && line.text.length <= 90) ? 'Heading3'
+        : null;
+      const leftGap = line.x;
+      const rightGap = line.pageWidth - line.right;
+      const align = !isHeading && line.text.length <= 80 && leftGap > 90 && Math.abs(leftGap - rightGap) < 70
+        ? 'center'
+        : (!isHeading && line.text.length <= 60 && rightGap < 70 && leftGap > line.pageWidth * 0.45 ? 'right' : null);
+      const runs = line.runs.map((run) => ({
+        text: run.text, bold: run.bold, italic: run.italic,
+        size: isHeading ? undefined : Math.min(16, Math.max(9, Math.round(line.size)))
+      }));
+      if (isHeading || align) {
+        flush();
+        paragraphs.push({
+          style: isHeading || undefined, align: align || undefined, runs,
+          pageBreakBefore: pageIndex > 0 && index === 0 && paragraphs.length > 0
+        });
+        return;
+      }
+      const prev = index > 0 ? lines[index - 1] : null;
+      const gap = prev ? prev.y - line.y : 0;
+      const newParagraph = !current || !prev || gap > line.size * 1.9 ||
+        Math.abs(line.size - prev.size) > 1.5 ||
+        /^(\u2022|-|\*|\d+[.)])\s/.test(line.text);
+      if (newParagraph) {
+        flush();
+        current = {
+          runs,
+          pageBreakBefore: pageIndex > 0 && index === 0 && paragraphs.length > 0
+        };
+      } else {
+        const lastRun = current.runs[current.runs.length - 1];
+        if (lastRun && /-$/.test(lastRun.text.trimEnd()) && /^[a-z]/.test(line.text)) {
+          lastRun.text = lastRun.text.trimEnd().slice(0, -1);
+        } else if (lastRun && !/\s$/.test(lastRun.text)) {
+          lastRun.text += ' ';
+        }
+        runs.forEach((run) => {
+          const tail = current.runs[current.runs.length - 1];
+          if (tail && tail.bold === run.bold && tail.italic === run.italic && tail.size === run.size) {
+            tail.text += run.text;
+          } else {
+            current.runs.push({ ...run });
+          }
+        });
+      }
+    });
+    flush();
+  });
+  if (!paragraphs.length) {
+    throw new Error('Tidak ada teks yang bisa diambil dari PDF ini.');
+  }
+  return {
+    bytes: buildDocx(paragraphs, title),
+    pages: doc.numPages,
+    paragraphs: paragraphs.length,
+    chars: totalChars
+  };
 }
 
 /* ---------- Antarmuka ---------- */
@@ -739,6 +1414,57 @@ const toolBuilders = {
     return holder;
   },
 
+  'word-pdf'(ws) {
+    const input = fileInput('wordToPdfFile', '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document', false);
+    const note = el('p', 'meta', 'Hasilnya PDF A4 dengan teks yang bisa diseleksi, dibuat langsung di perangkat Anda. ' +
+      'Batasnya: ini bukan render persis Word — font diganti font standar, kop/header/footer dan nomor halaman asli tidak ikut, ' +
+      'perataan serta tabel rumit bisa berubah. Untuk surat resmi yang harus persis, periksa hasil PDF-nya dulu sebelum dikirim. ' +
+      'Hanya format .docx (Word lama .doc simpan ulang dulu sebagai .docx).');
+    const status = el('p', 'status');
+    const button = el('button', 'button primary', 'Ubah ke PDF & unduh');
+    button.type = 'button';
+    button.addEventListener('click', () => runTask(button, status, async () => {
+      const [file] = requireFiles(input, 'file Word (.docx)');
+      if (/\.doc$/i.test(file.name)) {
+        throw new Error('File .doc (Word lama) belum didukung. Buka di Word lalu simpan sebagai .docx, kemudian coba lagi.');
+      }
+      warnLargeFiles([file], status);
+      const result = await wordToPdf(await readFileBytes(file), baseName(file.name));
+      const name = baseName(file.name) + '.pdf';
+      downloadPdf(result.bytes, name);
+      return 'Selesai. ' + name + ' (' + result.pages + ' halaman, ' + formatBytes(result.bytes.length) + ') sudah diunduh.' +
+        (result.skippedImages ? ' ' + result.skippedImages + ' gambar berformat tidak didukung dilewati.' : '') +
+        ' Periksa tata letaknya sebelum dipakai untuk surat resmi.';
+    }));
+    const holder = el('div');
+    holder.append(field('Pilih file Word (.docx)', input), note, button, status);
+    return holder;
+  },
+
+  'pdf-word'(ws) {
+    const input = fileInput('pdfToWordFile', 'application/pdf,.pdf', false);
+    const note = el('p', 'meta', 'Teks PDF diambil dan disusun menjadi dokumen Word (.docx) sederhana yang bisa diedit, ' +
+      'langsung di perangkat Anda. Batasnya: tata letak, tabel, kolom, kop, dan gambar tidak dipertahankan — yang diambil teksnya saja, ' +
+      'judul ditebak dari ukuran huruf. PDF hasil scan tanpa lapisan teks tidak menghasilkan apa-apa karena alat ini tanpa OCR.');
+    const status = el('p', 'status');
+    const button = el('button', 'button primary', 'Ubah ke Word & unduh');
+    button.type = 'button';
+    button.addEventListener('click', () => runTask(button, status, async (progress) => {
+      const [file] = requireFiles(input, 'file PDF');
+      warnLargeFiles([file], status);
+      const result = await pdfToWord(await readFileBytes(file), baseName(file.name), progress);
+      const name = baseName(file.name) + '.docx';
+      downloadBlob(new Blob([result.bytes], {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      }), name);
+      return 'Selesai. ' + name + ' (' + result.pages + ' halaman PDF menjadi ' + result.paragraphs +
+        ' paragraf, ' + formatBytes(result.bytes.length) + ') sudah diunduh. Rapikan lagi di Word sebelum dipakai.';
+    }));
+    const holder = el('div');
+    holder.append(field('Pilih file PDF', input), note, button, status);
+    return holder;
+  },
+
   qr(ws) {
     const input = el('textarea');
     input.id = 'qrText';
@@ -828,5 +1554,6 @@ document.addEventListener('DOMContentLoaded', initAlatPdf);
 window.AlatPdf = {
   parsePageRanges, mergePdfs, extractPages, rotatePages, imagesToPdf,
   pdfToImages, addPageNumbers, addWatermark, compressPdf, loadVendor, openTool,
+  wordToPdf, pdfToWord, loadMammothVendor,
   buildQrCanvas, loadQrVendor
 };

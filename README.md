@@ -5,10 +5,17 @@ pertama: versi web statis untuk mencari, melihat, dan mengunduh arsip
 Sekretariat Dinas Perhubungan setelah pengguna masuk dan aksesnya disetujui
 admin. Menu kedua adalah Alat PDF tanpa login: gabung, pisah/ambil halaman,
 hapus & urutkan halaman, putar, gambar jadi PDF, PDF jadi gambar, nomor
-halaman, watermark, kompres sederhana, dan pembuat QR Code. Semua proses
+halaman, watermark, kompres sederhana, Word (.docx) ke PDF, PDF ke Word
+(.docx), dan pembuat QR Code. Semua proses
 berjalan lokal di browser pengguna (file dan isi QR tidak diunggah/dikirim
-ke server) memakai pdf-lib, PDF.js, dan qrcode-generator yang ditanam di
-folder `vendor/`; tidak ada library yang dimuat dari CDN/server luar. Menu ketiga adalah Template format surat/dokumen kantor,
+ke server) memakai pdf-lib, PDF.js, mammoth, dan qrcode-generator yang ditanam di
+folder `vendor/`; tidak ada library yang dimuat dari CDN/server luar.
+Konversi Word<->PDF bersifat sederhana dan jujur di UI: Word ke PDF
+menggambar ulang isi .docx ke PDF A4 berteks (bukan render persis Word —
+font standar, header/footer/nomor halaman asli tidak ikut, tabel rumit
+bisa berubah); PDF ke Word hanya mengambil lapisan teks menjadi paragraf
+.docx sederhana (tata letak/tabel/gambar tidak utuh, PDF scan tanpa teks
+tidak menghasilkan apa-apa karena tanpa OCR). Menu ketiga adalah Template format surat/dokumen kantor,
 memakai login dan persetujuan admin yang sama persis seperti Arsip (sesi
 backend yang sama). Menu lain ditambah bertahap satu per satu.
 
