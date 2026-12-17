@@ -6,7 +6,11 @@
    dimuat hanya saat alat dibuka. Isi QR Code juga tidak dikirim ke
    mana pun. Konversi Word<->PDF bersifat sederhana (lihat catatan di
    masing-masing alat): tata letak asli tidak dijamin persis. Tanda
-   tangan PDF adalah gambar tempelan, bukan TTE tersertifikasi. */
+   tangan PDF adalah gambar tempelan, bukan TTE tersertifikasi. Hapus
+   latar foto memakai pendekatan warna latar dari tepi foto (tanpa model
+   AI besar, tanpa API pihak ketiga): terbaik untuk latar polos/kontras.
+   Penjernih foto adalah peningkatan lokal sederhana, bukan AI
+   super-resolution. */
 
 const PDF_TOOLS = [
   { id: 'gabung', title: 'Gabung PDF', desc: 'Beberapa file PDF menjadi satu.' },
@@ -21,6 +25,8 @@ const PDF_TOOLS = [
   { id: 'word-pdf', title: 'Word ke PDF', desc: 'Dokumen Word (.docx) menjadi PDF.' },
   { id: 'pdf-word', title: 'PDF ke Word', desc: 'Teks PDF menjadi dokumen Word (.docx) yang bisa diedit.' },
   { id: 'tanda-tangan', title: 'Tanda tangan PDF', desc: 'Gambar atau unggah tanda tangan, tempel di halaman PDF.' },
+  { id: 'hapus-latar', title: 'Hapus latar foto', desc: 'Latar polos/kontras menjadi transparan (PNG).' },
+  { id: 'penjernih-foto', title: 'Penjernih foto', desc: 'Tajamkan dan cerahkan foto, pratinjau sebelum/sesudah.' },
   { id: 'qr', title: 'Pembuat QR Code', desc: 'Link atau teks menjadi QR Code untuk dipindai.' }
 ];
 
@@ -1071,6 +1077,297 @@ async function signPdf(bytes, signaturePngBytes, position) {
   return { bytes: await doc.save(), page: pageIndex + 1, pages: pageCount };
 }
 
+/* ---------- Foto: hapus latar & penjernih (lokal, tanpa API) ----------
+   Hapus latar TIDAK memakai model AI besar/API pihak ketiga (model
+   segmentasi + runtime-nya beberapa MB, terlalu berat untuk portal
+   ringan ini). Pendekatannya: warna latar ditebak dari tepi foto, lalu
+   daerah latar yang menyambung ke tepi (atau ke titik yang diklik
+   pengguna) dibuat transparan. Terbaik untuk latar polos/kontras
+   (foto formal, produk, logo). Latar ramai, rambut halus, dan objek
+   sewarna latar bisa kurang rapi — ada kuas hapus/pulihkan untuk
+   merapikan manual. Penjernih adalah peningkatan sederhana
+   (level/kontras/saturasi/ketajaman/denoise ringan), BUKAN AI
+   super-resolution: detail yang tidak ada tidak bisa diciptakan. */
+
+const PHOTO_MAX_SIDE = 2400;
+
+async function loadPhotoCanvas(file, maxSide) {
+  const limit = maxSide || PHOTO_MAX_SIDE;
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch (error) {
+    bitmap = await createImageBitmap(file);
+  }
+  const scale = Math.min(1, limit / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  if (bitmap.close) bitmap.close();
+  return { canvas, scaled: scale < 1 };
+}
+
+/* Jarak warna berbobot (pendekatan redmean), skala kira-kira 0–255. */
+function colorDistance(r1, g1, b1, r2, g2, b2) {
+  const rm = (r1 + r2) / 2;
+  const dr = r1 - r2; const dg = g1 - g2; const db = b1 - b2;
+  return Math.sqrt((2 + rm / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rm) / 256) * db * db) / 2;
+}
+
+/* Warna latar dominan dari piksel tepi foto (maks. 4 kelompok warna). */
+function estimateBackgroundColors(image) {
+  const { data, width, height } = image;
+  const samples = [];
+  const step = Math.max(1, Math.floor((2 * (width + height)) / 1200));
+  const push = (x, y) => {
+    const i = (y * width + x) * 4;
+    if (data[i + 3] > 200) samples.push([data[i], data[i + 1], data[i + 2]]);
+  };
+  for (let x = 0; x < width; x += step) { push(x, 0); push(x, height - 1); }
+  for (let y = 0; y < height; y += step) { push(0, y); push(width - 1, y); }
+  const clusters = [];
+  for (const sample of samples) {
+    let best = null; let bestDist = Infinity;
+    for (const cluster of clusters) {
+      const dist = colorDistance(sample[0], sample[1], sample[2],
+        cluster.sum[0] / cluster.count, cluster.sum[1] / cluster.count, cluster.sum[2] / cluster.count);
+      if (dist < bestDist) { bestDist = dist; best = cluster; }
+    }
+    if (best && bestDist < 26) {
+      best.sum[0] += sample[0]; best.sum[1] += sample[1]; best.sum[2] += sample[2];
+      best.count += 1;
+    } else {
+      clusters.push({ sum: [sample[0], sample[1], sample[2]], count: 1 });
+    }
+  }
+  clusters.sort((a, b) => b.count - a.count);
+  const total = Math.max(1, samples.length);
+  /* Warna sudut foto hampir selalu latar. Kelompok warna tepi yang jauh
+     dari semua sudut (mis. jas/badan yang menyentuh tepi bawah foto
+     formal) bukan latar, kecuali sangat dominan. */
+  const cornerAt = (cx, cy) => {
+    let r = 0; let g = 0; let b = 0; let n = 0;
+    for (let y = Math.max(0, cy - 2); y <= Math.min(height - 1, cy + 2); y += 1) {
+      for (let x = Math.max(0, cx - 2); x <= Math.min(width - 1, cx + 2); x += 1) {
+        const i = (y * width + x) * 4;
+        r += data[i]; g += data[i + 1]; b += data[i + 2]; n += 1;
+      }
+    }
+    return [r / n, g / n, b / n];
+  };
+  const corners = [cornerAt(0, 0), cornerAt(width - 1, 0), cornerAt(0, height - 1), cornerAt(width - 1, height - 1)];
+  return clusters
+    .map((cluster) => ({
+      color: [cluster.sum[0] / cluster.count, cluster.sum[1] / cluster.count, cluster.sum[2] / cluster.count],
+      share: cluster.count / total
+    }))
+    .filter((cluster, index) => index === 0 || (cluster.share >= 0.06 &&
+      (cluster.share >= 0.35 || corners.some((corner) =>
+        colorDistance(cluster.color[0], cluster.color[1], cluster.color[2], corner[0], corner[1], corner[2]) <= 48))))
+    .slice(0, 4)
+    .map((cluster) => cluster.color);
+}
+
+/* Blur kotak terpisah pada kanal alpha (untuk tepi yang lebih halus). */
+function blurAlpha(image, radius) {
+  if (!radius) return;
+  const { data, width, height } = image;
+  const src = new Float32Array(width * height);
+  for (let p = 0; p < width * height; p += 1) src[p] = data[p * 4 + 3];
+  const tmp = new Float32Array(width * height);
+  const span = radius * 2 + 1;
+  for (let y = 0; y < height; y += 1) {
+    let sum = 0;
+    for (let x = -radius; x <= radius; x += 1) sum += src[y * width + Math.min(width - 1, Math.max(0, x))];
+    for (let x = 0; x < width; x += 1) {
+      tmp[y * width + x] = sum / span;
+      const outX = Math.max(0, x - radius);
+      const inX = Math.min(width - 1, x + radius + 1);
+      sum += src[y * width + inX] - src[y * width + outX];
+    }
+  }
+  for (let x = 0; x < width; x += 1) {
+    let sum = 0;
+    for (let y = -radius; y <= radius; y += 1) sum += tmp[Math.min(height - 1, Math.max(0, y)) * width + x];
+    for (let y = 0; y < height; y += 1) {
+      data[(y * width + x) * 4 + 3] = Math.round(sum / span);
+      const outY = Math.max(0, y - radius);
+      const inY = Math.min(height - 1, y + radius + 1);
+      sum += tmp[inY * width + x] - tmp[outY * width + x];
+    }
+  }
+}
+
+/* options: { tolerance (10–90), feather (0–3), seedPoints: [{x,y}] pecahan 0–1 } */
+function removeBackgroundFromCanvas(source, options) {
+  const tolerance = (options && options.tolerance) || 36;
+  const feather = options && options.feather !== undefined ? options.feather : 1;
+  const seedPoints = (options && options.seedPoints) || [];
+  const width = source.width; const height = source.height;
+  const out = document.createElement('canvas');
+  out.width = width; out.height = height;
+  const context = out.getContext('2d');
+  context.drawImage(source, 0, 0);
+  const image = context.getImageData(0, 0, width, height);
+  const data = image.data;
+  const bgColors = estimateBackgroundColors(image);
+  for (const point of seedPoints) {
+    const x = Math.min(width - 1, Math.max(0, Math.round(point.x * (width - 1))));
+    const y = Math.min(height - 1, Math.max(0, Math.round(point.y * (height - 1))));
+    const i = (y * width + x) * 4;
+    bgColors.push([data[i], data[i + 1], data[i + 2]]);
+  }
+  const total = width * height;
+  const distBg = new Float32Array(total);
+  for (let p = 0; p < total; p += 1) {
+    const i = p * 4;
+    let best = Infinity;
+    for (const bg of bgColors) {
+      const dist = colorDistance(data[i], data[i + 1], data[i + 2], bg[0], bg[1], bg[2]);
+      if (dist < best) best = dist;
+    }
+    distBg[p] = best;
+  }
+  /* Flood-fill dari tepi (dan titik klik): hanya daerah yang menyambung
+     ke latar yang dihapus, jadi bagian objek yang sewarna latar tetapi
+     tertutup objek (mis. kemeja putih) tidak ikut hilang. Gradasi latar
+     diikuti lewat kemiripan dengan piksel tetangga. */
+  const isBackground = new Uint8Array(total);
+  const stack = new Int32Array(total);
+  let stackSize = 0;
+  const trySeed = (p) => {
+    if (!isBackground[p]) { isBackground[p] = 1; stack[stackSize] = p; stackSize += 1; }
+  };
+  for (let x = 0; x < width; x += 1) {
+    if (distBg[x] <= tolerance * 1.15) trySeed(x);
+    const bottom = (height - 1) * width + x;
+    if (distBg[bottom] <= tolerance * 1.15) trySeed(bottom);
+  }
+  for (let y = 0; y < height; y += 1) {
+    const left = y * width;
+    if (distBg[left] <= tolerance * 1.15) trySeed(left);
+    const right = y * width + width - 1;
+    if (distBg[right] <= tolerance * 1.15) trySeed(right);
+  }
+  for (const point of seedPoints) {
+    const x = Math.min(width - 1, Math.max(0, Math.round(point.x * (width - 1))));
+    const y = Math.min(height - 1, Math.max(0, Math.round(point.y * (height - 1))));
+    trySeed(y * width + x);
+  }
+  const neighborLimit = tolerance * 0.3;
+  const gradientLimit = tolerance * 1.5;
+  while (stackSize > 0) {
+    stackSize -= 1;
+    const p = stack[stackSize];
+    const x = p % width; const y = (p - x) / width;
+    const i = p * 4;
+    const neighbors = [];
+    if (x > 0) neighbors.push(p - 1);
+    if (x < width - 1) neighbors.push(p + 1);
+    if (y > 0) neighbors.push(p - width);
+    if (y < height - 1) neighbors.push(p + width);
+    for (const q of neighbors) {
+      if (isBackground[q]) continue;
+      if (distBg[q] <= tolerance) { trySeed(q); continue; }
+      if (distBg[q] <= gradientLimit) {
+        const j = q * 4;
+        if (colorDistance(data[i], data[i + 1], data[i + 2], data[j], data[j + 1], data[j + 2]) <= neighborLimit) {
+          trySeed(q);
+        }
+      }
+    }
+  }
+  let removed = 0;
+  for (let p = 0; p < total; p += 1) {
+    if (isBackground[p]) { data[p * 4 + 3] = 0; removed += 1; }
+  }
+  blurAlpha(image, feather);
+  /* Kurangi sisa warna latar (despill) pada piksel tepi setengah transparan. */
+  const bg = bgColors[0] || [255, 255, 255];
+  for (let p = 0; p < total; p += 1) {
+    const i = p * 4;
+    const alpha = data[i + 3] / 255;
+    if (alpha > 0.15 && alpha < 0.98) {
+      for (let c = 0; c < 3; c += 1) {
+        data[i + c] = Math.max(0, Math.min(255, Math.round((data[i + c] - bg[c] * (1 - alpha)) / alpha)));
+      }
+    }
+  }
+  context.putImageData(image, 0, 0);
+  return { canvas: out, removedRatio: total ? removed / total : 0, bgColors };
+}
+
+/* options: { strength (0–100), brightness (-30–30) } */
+function enhancePhotoCanvas(source, options) {
+  const strength = Math.max(0, Math.min(100, (options && options.strength) || 0)) / 100;
+  const brightness = ((options && options.brightness) || 0) * 2.55;
+  const width = source.width; const height = source.height;
+  const out = document.createElement('canvas');
+  out.width = width; out.height = height;
+  const context = out.getContext('2d');
+  context.drawImage(source, 0, 0);
+  const image = context.getImageData(0, 0, width, height);
+  const data = image.data;
+  const total = width * height;
+  /* Level otomatis ringan dari persentil kecerahan 1%–99%. */
+  const histogram = new Uint32Array(256);
+  for (let p = 0; p < total; p += 1) {
+    const i = p * 4;
+    histogram[Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2])] += 1;
+  }
+  let low = 0; let high = 255; let seen = 0;
+  for (let v = 0; v < 256; v += 1) { seen += histogram[v]; if (seen >= total * 0.01) { low = v; break; } }
+  seen = 0;
+  for (let v = 255; v >= 0; v -= 1) { seen += histogram[v]; if (seen >= total * 0.01) { high = v; break; } }
+  const stretch = high > low + 24 ? Math.min(1.3, 255 / (high - low)) : 1;
+  const lowCapped = Math.min(low, 48);
+  const contrast = 1 + 0.32 * strength;
+  const saturation = 1 + 0.45 * strength;
+  const denoiseBlend = 0.35 * strength;
+  const original = new Uint8ClampedArray(data);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const p = y * width + x;
+      const i = p * 4;
+      for (let c = 0; c < 3; c += 1) {
+        let value = original[i + c];
+        if (denoiseBlend > 0) {
+          const left = original[i + c - (x > 0 ? 4 : 0)];
+          const right = original[i + c + (x < width - 1 ? 4 : 0)];
+          const up = original[i + c - (y > 0 ? width * 4 : 0)];
+          const down = original[i + c + (y < height - 1 ? width * 4 : 0)];
+          const smooth = (value * 2 + left + right + up + down) / 6;
+          value = value * (1 - denoiseBlend) + smooth * denoiseBlend;
+        }
+        value = value * (1 - strength) + (value - lowCapped) * stretch * strength;
+        value = (value - 128) * contrast + 128 + brightness;
+        data[i + c] = value;
+      }
+      const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      for (let c = 0; c < 3; c += 1) data[i + c] = gray + (data[i + c] - gray) * saturation;
+    }
+  }
+  /* Penajaman unsharp sederhana (konvolusi 3×3). */
+  const amount = 0.85 * strength;
+  if (amount > 0.01) {
+    const beforeSharpen = new Uint8ClampedArray(data);
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const i = (y * width + x) * 4;
+        for (let c = 0; c < 3; c += 1) {
+          const center = beforeSharpen[i + c];
+          const neighbors = beforeSharpen[i + c - (x > 0 ? 4 : 0)] + beforeSharpen[i + c + (x < width - 1 ? 4 : 0)] +
+            beforeSharpen[i + c - (y > 0 ? width * 4 : 0)] + beforeSharpen[i + c + (y < height - 1 ? width * 4 : 0)];
+          data[i + c] = center + amount * (center - neighbors / 4);
+        }
+      }
+    }
+  }
+  context.putImageData(image, 0, 0);
+  return out;
+}
+
 /* ---------- Antarmuka ---------- */
 
 function el(tag, className, text) {
@@ -1824,6 +2121,297 @@ const toolBuilders = {
     return holder;
   },
 
+  'hapus-latar'(ws) {
+    const note = el('p', 'meta', 'Pilih foto, latarnya dibuat transparan dan hasilnya diunduh sebagai PNG. ' +
+      'Alat ini membaca warna latar dari tepi foto, jadi hasil terbaik untuk latar polos atau kontras dengan objeknya ' +
+      '(foto formal, produk, logo). Latar ramai, rambut halus, atau objek yang warnanya mirip latar bisa kurang rapi — ' +
+      'naikkan/turunkan toleransi, klik bagian latar yang masih tersisa, atau rapikan dengan kuas hapus/pulihkan. ' +
+      'Foto diproses di perangkat Anda dan tidak diunggah; sisi terpanjang hasil maks. ' + PHOTO_MAX_SIDE + ' px agar HP tidak berat.');
+    const status = el('p', 'status');
+    const input = fileInput('removeBgFile', 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp', false);
+    const tolerance = el('input');
+    tolerance.type = 'range'; tolerance.id = 'removeBgTolerance';
+    tolerance.min = '10'; tolerance.max = '90'; tolerance.step = '1'; tolerance.value = '36';
+    const feather = el('input');
+    feather.type = 'range'; feather.id = 'removeBgFeather';
+    feather.min = '0'; feather.max = '3'; feather.step = '1'; feather.value = '1';
+    const mode = selectInput('removeBgMode', [
+      ['klik', 'Klik latar yang masih tersisa'],
+      ['hapus', 'Kuas hapus (seret)'],
+      ['pulihkan', 'Kuas pulihkan (seret)']
+    ]);
+    const brushSize = el('input');
+    brushSize.type = 'range'; brushSize.id = 'removeBgBrush';
+    brushSize.min = '8'; brushSize.max = '120'; brushSize.step = '2'; brushSize.value = '40';
+    const previewWrap = el('div', 'foto-preview-wrap');
+    previewWrap.hidden = true;
+    const processButton = el('button', 'button primary', 'Hapus latar');
+    processButton.type = 'button';
+    processButton.disabled = true;
+    const downloadButton = el('button', 'button secondary', 'Unduh PNG transparan');
+    downloadButton.type = 'button';
+    downloadButton.disabled = true;
+
+    let photoFile = null;
+    let sourceCanvas = null;
+    let resultCanvas = null;
+    const seedPoints = [];
+
+    function showCanvas(canvas) {
+      previewWrap.textContent = '';
+      canvas.className = 'foto-preview';
+      canvas.setAttribute('role', 'img');
+      canvas.setAttribute('aria-label', 'Pratinjau hasil hapus latar di atas papan catur transparansi');
+      previewWrap.appendChild(canvas);
+      previewWrap.hidden = false;
+    }
+    function process(message) {
+      if (!sourceCanvas) throw new Error('Pilih dulu foto yang latarnya akan dihapus.');
+      const result = removeBackgroundFromCanvas(sourceCanvas, {
+        tolerance: Number(tolerance.value),
+        feather: Number(feather.value),
+        seedPoints
+      });
+      resultCanvas = result.canvas;
+      showCanvas(resultCanvas);
+      downloadButton.disabled = false;
+      const percent = Math.round(result.removedRatio * 100);
+      if (result.removedRatio < 0.02) {
+        return 'Hampir tidak ada latar yang terhapus (' + percent + '%). Latar foto ini mungkin tidak polos/kontras. ' +
+          'Naikkan toleransi atau klik bagian latarnya, lalu coba lagi.';
+      }
+      if (result.removedRatio > 0.97) {
+        return 'Hampir seluruh foto terhapus (' + percent + '%). Toleransi terlalu tinggi atau objek sewarna latar. ' +
+          'Turunkan toleransi lalu tekan Hapus latar lagi.';
+      }
+      return (message || 'Latar terhapus') + ' (' + percent + '% area foto). Periksa tepinya pada papan catur, ' +
+        'rapikan dengan kuas bila perlu, lalu unduh PNG-nya.';
+    }
+    input.addEventListener('change', async () => {
+      const [file] = Array.from(input.files || []);
+      if (!file) return;
+      photoFile = file;
+      seedPoints.length = 0;
+      warnLargeFiles([file], status);
+      status.className = 'status';
+      status.textContent = 'Memuat foto…';
+      try {
+        const loaded = await loadPhotoCanvas(file);
+        sourceCanvas = loaded.canvas;
+        processButton.disabled = false;
+        status.textContent = process('Foto dimuat dan latar terhapus') +
+          (loaded.scaled ? ' Foto diperkecil ke maks. ' + PHOTO_MAX_SIDE + ' px agar ringan.' : '');
+      } catch (error) {
+        sourceCanvas = null;
+        processButton.disabled = true;
+        downloadButton.disabled = true;
+        status.className = 'status error';
+        status.textContent = 'Foto tidak terbaca. Gunakan JPG, PNG, atau WebP.';
+      }
+    });
+    processButton.addEventListener('click', () => runTask(processButton, status, async () => process()));
+    let reprocessTimer = null;
+    [tolerance, feather].forEach((control) => control.addEventListener('input', () => {
+      if (!sourceCanvas) return;
+      clearTimeout(reprocessTimer);
+      reprocessTimer = setTimeout(() => {
+        try { status.className = 'status'; status.textContent = process('Hasil diperbarui'); }
+        catch (error) { status.className = 'status error'; status.textContent = friendlyError(error); }
+      }, 250);
+    }));
+
+    /* Klik latar = titik contoh warna tambahan. Kuas = hapus/pulihkan manual.
+       Mengubah toleransi/klik memproses ulang dari foto asli, jadi goresan
+       kuas sebelumnya hilang — lakukan kuas paling akhir. */
+    let brushing = false;
+    function previewPoint(event) {
+      const rect = resultCanvas.getBoundingClientRect();
+      return {
+        x: (event.clientX - rect.left) / rect.width,
+        y: (event.clientY - rect.top) / rect.height,
+        px: (event.clientX - rect.left) * (resultCanvas.width / rect.width),
+        py: (event.clientY - rect.top) * (resultCanvas.height / rect.height),
+        scale: resultCanvas.width / rect.width
+      };
+    }
+    function brushAt(event) {
+      const point = previewPoint(event);
+      const radius = (Number(brushSize.value) / 2) * point.scale;
+      const context = resultCanvas.getContext('2d');
+      context.save();
+      context.beginPath();
+      context.arc(point.px, point.py, radius, 0, Math.PI * 2);
+      context.clip();
+      if (mode.value === 'hapus') {
+        context.globalCompositeOperation = 'destination-out';
+        context.fillRect(point.px - radius, point.py - radius, radius * 2, radius * 2);
+      } else {
+        context.globalCompositeOperation = 'source-over';
+        context.drawImage(sourceCanvas, 0, 0);
+      }
+      context.restore();
+    }
+    previewWrap.addEventListener('pointerdown', (event) => {
+      if (!resultCanvas) return;
+      event.preventDefault();
+      previewWrap.setPointerCapture(event.pointerId);
+      if (mode.value === 'klik') {
+        const point = previewPoint(event);
+        seedPoints.push({ x: point.x, y: point.y });
+        try { status.className = 'status'; status.textContent = process('Titik latar ditambah, hasil diperbarui'); }
+        catch (error) { status.className = 'status error'; status.textContent = friendlyError(error); }
+      } else {
+        brushing = true;
+        brushAt(event);
+      }
+    });
+    previewWrap.addEventListener('pointermove', (event) => {
+      if (!brushing || !resultCanvas) return;
+      event.preventDefault();
+      brushAt(event);
+    });
+    ['pointerup', 'pointercancel'].forEach((type) => previewWrap.addEventListener(type, () => { brushing = false; }));
+
+    downloadButton.addEventListener('click', () => runTask(downloadButton, status, async () => {
+      if (!resultCanvas || !photoFile) throw new Error('Pilih foto dan hapus latarnya dulu, lalu unduh.');
+      const name = baseName(photoFile.name) + '-tanpa-latar.png';
+      downloadBlob(await canvasToBlob(resultCanvas, 'image/png'), name);
+      return 'Selesai. ' + name + ' (' + resultCanvas.width + ' × ' + resultCanvas.height +
+        ' px, PNG transparan) sudah diunduh.';
+    }));
+
+    const actions = el('div', 'foto-actions');
+    actions.append(processButton, downloadButton);
+    const holder = el('div');
+    holder.append(
+      note,
+      field('Pilih foto (JPG/PNG/WebP)', input),
+      field('Toleransi warna latar (geser: kanan menghapus lebih banyak)', tolerance),
+      field('Kehalusan tepi (geser: kanan lebih halus)', feather),
+      field('Mode sentuh pada pratinjau', mode),
+      field('Ukuran kuas (untuk mode kuas)', brushSize),
+      previewWrap,
+      actions, status
+    );
+    return holder;
+  },
+
+  'penjernih-foto'(ws) {
+    const note = el('p', 'meta', 'Menajamkan, mencerahkan, dan menghidupkan warna foto langsung di perangkat Anda; ' +
+      'foto tidak diunggah. Ini peningkatan sederhana (kontras, saturasi, ketajaman, penghalus noise ringan), ' +
+      'bukan AI penambah resolusi — foto yang sangat buram tidak bisa menjadi tajam sempurna. ' +
+      'Geser pembanding untuk melihat sebelum/sesudah. Sisi terpanjang hasil maks. ' + PHOTO_MAX_SIDE + ' px.');
+    const status = el('p', 'status');
+    const input = fileInput('enhanceFile', 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp', false);
+    const strength = el('input');
+    strength.type = 'range'; strength.id = 'enhanceStrength';
+    strength.min = '0'; strength.max = '100'; strength.step = '1'; strength.value = '55';
+    const brightness = el('input');
+    brightness.type = 'range'; brightness.id = 'enhanceBrightness';
+    brightness.min = '-30'; brightness.max = '30'; brightness.step = '1'; brightness.value = '0';
+    const compare = el('input');
+    compare.type = 'range'; compare.id = 'enhanceCompare';
+    compare.min = '0'; compare.max = '100'; compare.step = '1'; compare.value = '50';
+    const format = selectInput('enhanceFormat', [
+      ['jpg', 'JPG — ukuran lebih kecil (disarankan)'],
+      ['png', 'PNG — tanpa kompresi, ukuran besar']
+    ]);
+    const compareWrap = el('div', 'foto-compare-wrap');
+    compareWrap.hidden = true;
+    const afterHolder = el('div', 'foto-compare-after');
+    const beforeHolder = el('div', 'foto-compare-before');
+    const beforeLabel = el('span', 'foto-compare-label foto-compare-label-before', 'Sebelum');
+    const afterLabel = el('span', 'foto-compare-label foto-compare-label-after', 'Sesudah');
+    compareWrap.append(afterHolder, beforeHolder, beforeLabel, afterLabel);
+    const downloadButton = el('button', 'button primary', 'Unduh foto hasil');
+    downloadButton.type = 'button';
+    downloadButton.disabled = true;
+
+    let photoFile = null;
+    let sourceCanvas = null;
+    let resultCanvas = null;
+
+    function applyCompare() {
+      const value = Number(compare.value);
+      beforeHolder.style.clipPath = 'inset(0 ' + (100 - value) + '% 0 0)';
+      beforeLabel.hidden = value < 12;
+      afterLabel.hidden = value > 88;
+    }
+    function process() {
+      if (!sourceCanvas) return;
+      resultCanvas = enhancePhotoCanvas(sourceCanvas, {
+        strength: Number(strength.value),
+        brightness: Number(brightness.value)
+      });
+      resultCanvas.className = 'foto-preview';
+      resultCanvas.setAttribute('role', 'img');
+      resultCanvas.setAttribute('aria-label', 'Pratinjau foto sesudah dijernihkan');
+      afterHolder.textContent = '';
+      afterHolder.appendChild(resultCanvas);
+      downloadButton.disabled = false;
+      applyCompare();
+    }
+    input.addEventListener('change', async () => {
+      const [file] = Array.from(input.files || []);
+      if (!file) return;
+      photoFile = file;
+      warnLargeFiles([file], status);
+      status.className = 'status';
+      status.textContent = 'Memuat foto…';
+      try {
+        const loaded = await loadPhotoCanvas(file);
+        sourceCanvas = loaded.canvas;
+        const beforeCanvas = document.createElement('canvas');
+        beforeCanvas.width = sourceCanvas.width;
+        beforeCanvas.height = sourceCanvas.height;
+        beforeCanvas.className = 'foto-preview';
+        beforeCanvas.setAttribute('aria-hidden', 'true');
+        beforeCanvas.getContext('2d').drawImage(sourceCanvas, 0, 0);
+        beforeHolder.textContent = '';
+        beforeHolder.appendChild(beforeCanvas);
+        compareWrap.hidden = false;
+        process();
+        status.textContent = 'Foto dimuat (' + sourceCanvas.width + ' × ' + sourceCanvas.height + ' px). ' +
+          'Atur kekuatan penjernih, geser pembanding sebelum/sesudah, lalu unduh.' +
+          (loaded.scaled ? ' Foto diperkecil ke maks. ' + PHOTO_MAX_SIDE + ' px agar ringan.' : '');
+      } catch (error) {
+        sourceCanvas = null;
+        downloadButton.disabled = true;
+        status.className = 'status error';
+        status.textContent = 'Foto tidak terbaca. Gunakan JPG, PNG, atau WebP.';
+      }
+    });
+    let processTimer = null;
+    [strength, brightness].forEach((control) => control.addEventListener('input', () => {
+      if (!sourceCanvas) return;
+      clearTimeout(processTimer);
+      processTimer = setTimeout(process, 180);
+    }));
+    compare.addEventListener('input', applyCompare);
+    downloadButton.addEventListener('click', () => runTask(downloadButton, status, async () => {
+      if (!resultCanvas || !photoFile) throw new Error('Pilih dulu foto yang akan dijernihkan.');
+      const isPng = format.value === 'png';
+      const name = baseName(photoFile.name) + '-jernih.' + (isPng ? 'png' : 'jpg');
+      const blob = await canvasToBlob(resultCanvas, isPng ? 'image/png' : 'image/jpeg', 0.92);
+      downloadBlob(blob, name);
+      return 'Selesai. ' + name + ' (' + resultCanvas.width + ' × ' + resultCanvas.height +
+        ' px, ' + formatBytes(blob.size) + ') sudah diunduh.';
+    }));
+
+    const holder = el('div');
+    holder.append(
+      note,
+      field('Pilih foto (JPG/PNG/WebP)', input),
+      field('Kekuatan penjernih (geser: kanan lebih kuat)', strength),
+      field('Kecerahan tambahan (geser: kanan lebih terang)', brightness),
+      field('Pembanding sebelum/sesudah (geser)', compare),
+      compareWrap,
+      field('Format unduhan', format),
+      downloadButton, status
+    );
+    return holder;
+  },
+
   qr(ws) {
     const input = el('textarea');
     input.id = 'qrText';
@@ -1914,5 +2502,6 @@ window.AlatPdf = {
   parsePageRanges, mergePdfs, extractPages, rotatePages, imagesToPdf,
   pdfToImages, addPageNumbers, addWatermark, compressPdf, loadVendor, openTool,
   wordToPdf, pdfToWord, loadMammothVendor, signPdf, makeSignatureTransparent,
-  buildQrCanvas, loadQrVendor
+  buildQrCanvas, loadQrVendor, removeBackgroundFromCanvas, enhancePhotoCanvas,
+  estimateBackgroundColors, loadPhotoCanvas
 };

@@ -6,7 +6,8 @@ Sekretariat Dinas Perhubungan setelah pengguna masuk dan aksesnya disetujui
 admin. Menu kedua adalah Alat PDF tanpa login: gabung, pisah/ambil halaman,
 hapus & urutkan halaman, putar, gambar jadi PDF, PDF jadi gambar, nomor
 halaman, watermark, kompres sederhana, Word (.docx) ke PDF, PDF ke Word
-(.docx), tanda tangan PDF, dan pembuat QR Code. Semua proses
+(.docx), tanda tangan PDF, hapus latar foto, penjernih foto, dan
+pembuat QR Code. Semua proses
 berjalan lokal di browser pengguna (file dan isi QR tidak diunggah/dikirim
 ke server) memakai pdf-lib, PDF.js, mammoth, dan qrcode-generator yang ditanam di
 folder `vendor/`; tidak ada library yang dimuat dari CDN/server luar.
@@ -20,7 +21,16 @@ gambar tanda tangan (digambar di kanvas sentuh/mouse atau diunggah PNG/JPG
 dengan latar putih dibuat transparan) pada halaman dan posisi yang dipilih
 di pratinjau; tanda tangan terakhir disimpan di localStorage perangkat itu
 saja dan bisa dihapus. Ini tempelan gambar, bukan tanda tangan elektronik
-tersertifikasi (TTE/PSrE). Menu ketiga adalah Template format surat/dokumen kantor,
+tersertifikasi (TTE/PSrE). Hapus latar foto membaca warna latar dari
+tepi foto lalu membuat daerah latar yang menyambung ke tepi menjadi
+transparan (PNG), dengan toleransi, kehalusan tepi, klik titik latar,
+dan kuas hapus/pulihkan; tanpa model AI besar/API pihak ketiga, jadi
+terbaik untuk latar polos/kontras dan kurang rapi pada latar ramai atau
+rambut halus. Penjernih foto adalah peningkatan lokal sederhana
+(level/kontras/saturasi/ketajaman/denoise ringan, pratinjau
+sebelum/sesudah, unduh JPG/PNG), bukan AI super-resolution. Foto
+diproses di perangkat pengguna, sisi terpanjang maks. 2400 px.
+Menu ketiga adalah Template format surat/dokumen kantor,
 memakai login dan persetujuan admin yang sama persis seperti Arsip (sesi
 backend yang sama). Menu lain ditambah bertahap satu per satu.
 
