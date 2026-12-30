@@ -19,10 +19,14 @@ const OPENABLE_TYPES = new Set([...PREVIEW_FRAME_TYPES, 'image/png', 'image/jpeg
 
 const elements = {
   homeSection: document.querySelector('#homeSection'),
+  profileSection: document.querySelector('#profileSection'),
+  kegiatanSection: document.querySelector('#kegiatanSection'),
   pdfSection: document.querySelector('#pdfSection'),
   templateSection: document.querySelector('#templateSection'),
   dashboardSection: document.querySelector('#dashboardSection'),
   navHome: document.querySelector('#navHome'),
+  navProfile: document.querySelector('#navProfile'),
+  navKegiatan: document.querySelector('#navKegiatan'),
   navArchive: document.querySelector('#navArchive'),
   navPdfTools: document.querySelector('#navPdfTools'),
   navTemplate: document.querySelector('#navTemplate'),
@@ -109,8 +113,7 @@ const THUMB_CONCURRENCY = 3;
 
 function getRoute() {
   const hash = window.location.hash.replace(/^#\/?/, '');
-  if (hash === 'kegiatan') return 'alat-pdf';
-  return ['arsip', 'alat-pdf', 'template', 'dashboard'].includes(hash) ? hash : 'home';
+  return ['arsip', 'alat-pdf', 'template', 'dashboard', 'profil', 'kegiatan'].includes(hash) ? hash : 'home';
 }
 
 // Rute yang memakai login yang sama: Arsip dan Template berbagi sesi,
@@ -139,8 +142,12 @@ function showRoute(route) {
   const isPdfTools = route === 'alat-pdf';
   const isTemplate = route === 'template';
   elements.homeSection.hidden = !isHome;
+  elements.profileSection.hidden = route !== 'profil';
+  elements.kegiatanSection.hidden = route !== 'kegiatan';
   elements.pdfSection.hidden = !isPdfTools;
   elements.navHome.setAttribute('aria-current', isHome ? 'page' : 'false');
+  elements.navProfile.setAttribute('aria-current', route === 'profil' ? 'page' : 'false');
+  elements.navKegiatan.setAttribute('aria-current', route === 'kegiatan' ? 'page' : 'false');
   elements.navArchive.setAttribute('aria-current', isArchive ? 'page' : 'false');
   elements.navPdfTools.setAttribute('aria-current', isPdfTools ? 'page' : 'false');
   elements.navTemplate.setAttribute('aria-current', isTemplate ? 'page' : 'false');
@@ -1557,6 +1564,34 @@ elements.dialog.addEventListener('close', () => {
 });
 document.querySelector('#filterForm').addEventListener('submit', (event) => event.preventDefault());
 window.addEventListener('hashchange', () => showRoute(getRoute()));
+
+// Side menu (drawer di layar kecil) dan saringan kegiatan: tampilan publik saja.
+(function initPublicUi() {
+  const toggle = document.querySelector('#menuToggle');
+  const backdrop = document.querySelector('#menuBackdrop');
+  const sideMenu = document.querySelector('#sideMenu');
+  function setMenu(open) {
+    document.body.classList.toggle('menu-open', open);
+    if (toggle) toggle.setAttribute('aria-expanded', String(open));
+    if (backdrop) backdrop.hidden = !open;
+  }
+  if (toggle) toggle.addEventListener('click', () => setMenu(!document.body.classList.contains('menu-open')));
+  if (backdrop) backdrop.addEventListener('click', () => setMenu(false));
+  if (sideMenu) sideMenu.addEventListener('click', (event) => {
+    if (event.target.closest('a')) setMenu(false);
+  });
+  const filters = document.querySelectorAll('.kegiatan-filter');
+  const cards = document.querySelectorAll('#kegiatanGrid .kegiatan-card');
+  filters.forEach((button) => {
+    button.addEventListener('click', () => {
+      const value = button.dataset.filter;
+      filters.forEach((other) => other.setAttribute('aria-pressed', String(other === button)));
+      cards.forEach((card) => {
+        card.hidden = value !== 'semua' && card.dataset.category !== value;
+      });
+    });
+  });
+})();
 
 function initialize() {
   showRoute(getRoute());
