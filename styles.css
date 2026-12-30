@@ -323,3 +323,30 @@ html[data-theme="dark"] .badge-isi { background: #4a3d12; color: #ffd968; }
   .bidang-grid, .kegiatan-grid { grid-template-columns: 1fr; }
   .hero { padding: 24px 20px; }
 }
+
+/* Pejabat */
+.pejabat-utama { display: flex; align-items: center; gap: 24px; border-top: 4px solid #f2b705; }
+.pejabat-foto-utama { flex: 0 0 auto; width: 180px; aspect-ratio: 3 / 4; object-fit: cover; object-position: center top; border-radius: 14px; background: #1a3fbf; box-shadow: 0 8px 22px rgb(8 63 120 / .18); }
+.pejabat-jabatan { margin-bottom: 4px; color: var(--blue); font-size: .85rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.pejabat-nama-utama { margin: 0 0 8px; color: var(--heading); font-size: clamp(1.3rem, 3vw, 1.7rem); line-height: 1.2; }
+.pejabat-catatan { color: var(--muted); }
+.pejabat-grup { margin: 26px 0 12px; color: var(--heading); font-size: 1.05rem; }
+.pejabat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; max-width: 560px; }
+.pejabat-grid-kasi { grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: none; }
+.pejabat-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px; text-align: center; box-shadow: 0 2px 10px rgb(8 63 120 / .07); }
+.pejabat-foto { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: center top; border-radius: 10px; background: #1a3fbf; margin-bottom: 12px; }
+.pejabat-card h5 { margin: 0 0 4px; color: var(--heading); font-size: 1rem; line-height: 1.3; }
+.pejabat-card p { margin-bottom: 0; color: var(--muted); font-size: .92rem; }
+.pejabat-kosong { border-style: dashed; }
+.pejabat-foto-kosong { display: grid; place-items: center; background: var(--soft-blue); color: var(--muted); font-size: 3rem; font-weight: 800; }
+@media (max-width: 900px) {
+  .pejabat-grid-kasi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .pejabat-utama { flex-direction: column; text-align: center; gap: 16px; }
+  .pejabat-foto-utama { width: 160px; }
+  .pejabat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pejabat-card { padding: 10px; }
+  .pejabat-card h5 { font-size: .92rem; }
+  .pejabat-card p { font-size: .85rem; }
+}
