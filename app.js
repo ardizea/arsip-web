@@ -152,6 +152,8 @@ function showRoute(route) {
   elements.navPdfTools.setAttribute('aria-current', isPdfTools ? 'page' : 'false');
   elements.navTemplate.setAttribute('aria-current', isTemplate ? 'page' : 'false');
   updateAuthHeading();
+  // Setiap pindah halaman mulai dari atas, bukan posisi scroll halaman lama.
+  window.scrollTo(0, 0);
   if (!routeNeedsLogin(route)) {
     elements.authSection.hidden = true;
     elements.archiveSection.hidden = true;
